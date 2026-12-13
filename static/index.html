@@ -320,6 +320,9 @@
           </div>
           <p class="note remote-note">The buttons control the PC's active window.</p>
 
+          <!-- Bottom row of the remote: air mode/help on the left and the
+               keyboard pill on the right. -->
+          <div class="remote-footer">
           <!-- Air mode and help, collapsed so they never push the remote around. -->
           <details id="joystick-help" class="help-details remote-extras">
             <summary>Air mode and help</summary>
@@ -362,6 +365,16 @@
               </ul>
             </div>
           </details>
+
+          <!-- One shared keyboard button. On Remote it is part of the shell
+               (no overlay over buttons); on Mirror the script moves it out of
+               the shell and it floats above the tab bar. -->
+          <button id="keyboard-toggle" class="button keyboard-floating" type="button"
+                  aria-expanded="false" aria-controls="keyboard-panel">
+            <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+            <span class="keyboard-floating-label">Keyboard</span>
+          </button>
+          </div>
         </div>
       </section>
 
@@ -424,13 +437,8 @@
 
     </main>
 
-    <!-- One floating keyboard button, shared by the Remote and Mirror tabs.
-         It is shown/hidden with the #app[data-tab] attribute. -->
-    <button id="keyboard-toggle" class="button keyboard-floating" type="button"
-            aria-expanded="false" aria-controls="keyboard-panel">
-      <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
-      <span class="keyboard-floating-label">Keyboard</span>
-    </button>
+    <!-- The shared #keyboard-toggle lives inside the Remote shell; setTab()
+         moves it to #app (floating) while the Mirror tab is active. -->
 
     <!-- Mirror keyboard: fixed bottom panel. Opening it pauses mirror taps
          so no ghost clicks get through. -->

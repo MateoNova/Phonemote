@@ -288,6 +288,7 @@ function init() {
   el.mirrorFullscreen = $('#mirror-fullscreen');
   el.mirrorZoom = $('#mirror-zoom');
   el.mirrorHelp = $('#mirror-help');
+  el.remoteFooter = $('.remote-footer');
   el.keyboardToggle = $('#keyboard-toggle');
   el.keyboardPanel = $('#keyboard-panel');
   el.keyboardInput = $('#keyboard-input');
@@ -2102,6 +2103,13 @@ function setTab(name) {
   }
   tab = name;
   el.app.dataset.tab = name;
+  // One #keyboard-toggle for both tabs: it lives in the Remote shell as a
+  // normal pill and only floats (fixed) while the Mirror tab is active.
+  if (name === 'mirror') {
+    el.app.appendChild(el.keyboardToggle);
+  } else if (el.keyboardToggle.parentElement !== el.remoteFooter) {
+    el.remoteFooter.appendChild(el.keyboardToggle);
+  }
   el.tabs.forEach((button) => {
     const active = button.dataset.tab === name;
     button.classList.toggle('active', active);

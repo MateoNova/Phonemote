@@ -989,10 +989,41 @@ code {
   text-align: center;
 }
 
-/* Keyboard: floating button and bottom panel.
-   One single button, shared by the Remote and Mirror tabs. */
+/* Keyboard: one single shared button.
+   On the Remote tab it is a normal pill inside the remote shell (never over
+   the buttons); on the Mirror tab setTab() moves it out of the shell and it
+   floats above the tab bar. */
 .keyboard-floating {
   display: none;
+}
+
+.remote-footer {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.remote-footer .help-details {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#app[data-tab="screen"] .remote-footer .keyboard-floating {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
+#app[data-tab="mirror"] > .keyboard-floating {
+  display: inline-flex;
+  align-items: center;
   position: fixed;
   right: 16px;
   bottom: calc(var(--footer-bar) + 14px + var(--safe-bottom));
@@ -1003,11 +1034,6 @@ code {
   background: var(--surface-2);
   border-color: var(--border-strong);
   box-shadow: var(--shadow);
-}
-
-#app[data-tab="screen"] .keyboard-floating,
-#app[data-tab="mirror"] .keyboard-floating {
-  display: inline-flex;
 }
 
 .keyboard-panel {
@@ -1210,7 +1236,7 @@ code {
     max-height: 68vh;
   }
 
-  .keyboard-floating {
+  #app[data-tab="mirror"] > .keyboard-floating {
     right: 24px;
     bottom: 24px;
   }
@@ -1321,17 +1347,18 @@ code {
     gap: 6px;
   }
 
-  /* The floating keyboard button becomes a round icon so it covers less
-     content on small screens. */
-  .keyboard-floating {
+  /* Mirror's floating keyboard button becomes a round icon so it covers
+     less content on small screens. The Remote pill keeps its label. */
+  #app[data-tab="mirror"] > .keyboard-floating {
     width: 48px;
     height: 48px;
     min-height: 48px;
     padding: 0;
     border-radius: 50%;
+    justify-content: center;
   }
 
-  .keyboard-floating-label {
+  #app[data-tab="mirror"] .keyboard-floating-label {
     display: none;
   }
 }
