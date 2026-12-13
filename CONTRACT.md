@@ -1,11 +1,11 @@
-# Mando HTTP API — v1.3
+# Phonemote HTTP API — v1.3
 
-Project: `mando/` (Windows). Python 3.12 standard library only — the server must
+Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
 
 Optional exception: if `Pillow` is installed, the Mirror stream uses JPEG (faster
 and lighter); otherwise it falls back to the built-in pure-Python PNG encoder (more
-CPU, fewer frames per second). Pillow is never required to run Mando.
+CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ## Startup
 
@@ -17,7 +17,7 @@ CPU, fewer frames per second). Pillow is never required to run Mando.
 
 ## Authentication
 
-- Token in `config.json` â†’ `token` field. The `MANDO_TOKEN` environment variable
+- Token in `config.json` → `token` field. The `MANDO_TOKEN` environment variable
   overrides it.
 - `public_url` (config, optional): link encoded in the QR code when the phone comes
   through a tunnel (for example `https://my-pc.tailnet.ts.net/?t=TOKEN`). Empty
@@ -34,15 +34,15 @@ CPU, fewer frames per second). Pillow is never required to run Mando.
   6000/min for pointer actions (`move_mouse`, `scroll`, `click`, `mouse_down`,
   `mouse_up`, `move_mouse_at`, `click_at`, `mouse_down_at`, `mouse_up_at`) because
   the touchpad sends a lot of them. `/api/stream` has its own limit,
-  `stream_requests_per_minute` (default 3600 = 60/s). Over the limit â†’ 429.
+  `stream_requests_per_minute` (default 3600 = 60/s). Over the limit → 429.
 
 ## Static files
 
-- `GET /` â†’ `static/index.html`. `GET /<path>` â†’ `static/<path>` only when the
+- `GET /` → `static/index.html`. `GET /<path>` → `static/<path>` only when the
   extension is in {.html, .js, .css, .svg, .png, .ico, .webmanifest, .json} and the
   resolved path stays inside `static/`.
 
-## GET /api/status â†’ 200 JSON
+## GET /api/status → 200 JSON
 
 ```json
 {
@@ -66,7 +66,7 @@ CPU, fewer frames per second). Pillow is never required to run Mando.
 }
 ```
 
-Unknown fields â†’ `null` (never an exception). `windows` holds at most 12 non-empty
+Unknown fields → `null` (never an exception). `windows` holds at most 12 non-empty
 unique titles. `monitors` is always a list sorted by `index` (1..n); with no monitor information (non-Windows or an enumeration error) it is `[]`. `shutdown_pending` reflects a pending `shutdown /a`: the server keeps its own
 pending state when it launches a shutdown.
 
@@ -102,11 +102,11 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `mouse_down_at` | `monitor`, `nx`, `ny`, `button` | moves and presses (drag) at that position |
 | `mouse_up_at` | `monitor`, `nx`, `ny`, `button` | moves and releases at that position |
 | `key` | `key`: `enter`\|`tab`\|`escape`\|`backspace`\|`delete`\|`left`\|`right`\|`up`\|`down`\|`home`\|`end`\|`page_up`\|`page_down`\|`f1`..`f12` | SendInput with a virtual-key code (for the Mirror keyboard) |
-| `type_text` | `text` (â‰¤ 500 chars) | SendInput unicode per character |
+| `type_text` | `text` (≤ 500 chars) | SendInput unicode per character |
 
-- `safe_mode: true` in the config â†’ `shutdown`/`restart`/`sleep`/`sign_out`/`lock`
+- `safe_mode: true` in the config → `shutdown`/`restart`/`sleep`/`sign_out`/`lock`
   return 403.
-- `MANDO_DRY_RUN=1` â†’ no real action; every action returns
+- `MANDO_DRY_RUN=1` → no real action; every action returns
   `{"ok": true, "message": "[dry-run] <action>"}`. The tests use this. Reading the
   screen (`/api/stream`, `/api/screenshot`) is real even in dry-run: looking at the
   screen changes nothing, so the Mirror can be tested without touching the machine.
@@ -116,7 +116,7 @@ JSON body `{"action": "<name>", ...params}`. Responses:
   equivalent spaced format; one line per action).
 - Never build commands by concatenating user strings. Never `shell=True`.
 
-## GET /api/stream?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] â†’ image/jpeg or image/png
+## GET /api/stream?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] → image/jpeg or image/png
 
 A single screen frame, meant for the phone to request in a loop and see the PC
 "live" in the Mirror tab. It is not a continuous stream: the client decides the
@@ -130,20 +130,20 @@ piles up.
 - `quality` (30..95, default `stream_quality` in the config = 70): JPEG only.
 - `format` (default `auto`): `auto` uses JPEG when Pillow is available and the
   built-in PNG otherwise; `jpeg` forces JPEG (400 without Pillow); `png` forces PNG.
-- If the machine is not Windows or the capture fails â†’ 500 `{"ok": false, ...}`.
+- If the machine is not Windows or the capture fails → 500 `{"ok": false, ...}`.
   Never a traceback to the client.
 - Headers: `Content-Type: image/jpeg` or `image/png`, `Cache-Control: no-store`,
   `X-Monitors: n`, `X-Frame: WxH` (real frame size) and `X-Capture-Time: ms` (how
   long the server took).
-- Measured on this machine (1920x1080 monitor â†’ 1280x720 JPEG q70): capture + JPEG
-  â‰ˆ 33 ms per frame, â‰ˆ 80 KB, i.e. up to â‰ˆ 30 fps if the client asks for it. The UI
+- Measured on this machine (1920x1080 monitor → 1280x720 JPEG q70): capture + JPEG
+  ≈ 33 ms per frame, ≈ 80 KB, i.e. up to ≈ 30 fps if the client asks for it. The UI
   requests 10–20 fps in practice or "auto" depending on how fast the phone paints.
   Recommended UI tuning: if the phone takes more than 120 ms between frames, drop
   to 960 px width or quality 60 automatically.
 - This request bypasses the general rate limit; it uses
   `stream_requests_per_minute` (3600 by default).
 
-## GET /api/screenshot?t=TOKEN[&monitor=N][&width=PX] â†’ image/png
+## GET /api/screenshot?t=TOKEN[&monitor=N][&width=PX] → image/png
 
 - Without `monitor` or with `monitor=all`: the full virtual desktop (all monitors
   together).
@@ -156,7 +156,7 @@ piles up.
 - Implementation: ctypes GDI (`StretchBlt` HALFTONE) + own PNG encoder with zlib;
   PowerShell + System.Drawing fallback. Must work at 1920x1080 and multi-monitor.
 
-## GET /api/qr?t=TOKEN â†’ image/svg+xml
+## GET /api/qr?t=TOKEN → image/svg+xml
 
 - SVG with the QR code of the phone access link: `public_url` when configured;
   otherwise `http://LAN_IP:PORT/?t=TOKEN` (IP of the interface with internet access,
@@ -172,7 +172,7 @@ piles up.
 ## Project files
 
 ```
-mando/
+phonemote/
   server.py              # backend
   qr.py                  # pure-Python QR generator
   config.example.json    # sample configuration (no secrets)

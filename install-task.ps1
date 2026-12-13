@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Installs (or removes) the "Mando" scheduled task to start the server
+    Installs (or removes) the "Phonemote" scheduled task to start the server
     automatically when you log in to Windows.
 
 .DESCRIPTION
@@ -12,7 +12,7 @@
     server closes unexpectedly, Windows starts it again automatically.
 
 .PARAMETER Uninstall
-    Removes the "Mando" scheduled task.
+    Removes the "Phonemote" scheduled task.
 
 .PARAMETER StartNow
     Starts the task right away after installing it.
@@ -35,7 +35,7 @@
 
 .NOTES
     To uninstall:  .\install-task.ps1 -Uninstall
-    or in the Task Scheduler delete the task named "Mando".
+    or in the Task Scheduler delete the task named "Phonemote".
 #>
 [CmdletBinding()]
 param(
@@ -47,8 +47,8 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # -- Configuration ---------------------------------------------------------
-$TaskName = 'Mando'
-$TaskDescription = 'Starts the Mando server at logon (http://127.0.0.1:8765).'
+$TaskName = 'Phonemote'
+$TaskDescription = 'Starts the Phonemote server at logon (http://127.0.0.1:8765).'
 $ScriptDir = $PSScriptRoot
 $BatPath = Join-Path $ScriptDir 'start.bat'
 $ServerPath = Join-Path $ScriptDir 'server.py'
@@ -76,7 +76,7 @@ function Test-Python312 {
     return ($LASTEXITCODE -eq 0)
 }
 
-function Get-MandoTask {
+function Get-PhonemoteTask {
     Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 }
 
@@ -85,11 +85,11 @@ function Get-MandoTask {
 # =====================================================================
 if ($Uninstall) {
     Write-Host ""
-    Write-Host "  Mando - uninstall the scheduled task" -ForegroundColor Cyan
+    Write-Host "  Phonemote - uninstall the scheduled task" -ForegroundColor Cyan
     Write-Host "  --------------------------------------"
     Write-Host ""
 
-    $task = Get-MandoTask
+    $task = Get-PhonemoteTask
     if (-not $task) {
         Write-Warn "The scheduled task '$TaskName' does not exist."
         Write-Info "Nothing to remove."
@@ -119,7 +119,7 @@ if ($Uninstall) {
 #  INSTALL MODE
 # =====================================================================
 Write-Host ""
-Write-Host "  Mando - start automatically at Windows logon" -ForegroundColor Cyan
+Write-Host "  Phonemote - start automatically at Windows logon" -ForegroundColor Cyan
 Write-Host "  ------------------------------------------------"
 Write-Host ""
 
@@ -150,7 +150,7 @@ if (-not (Test-Python312)) {
 }
 
 # -- If the task already exists, remove it (idempotent) -----------------
-$existing = Get-MandoTask
+$existing = Get-PhonemoteTask
 if ($existing) {
     Write-Step "A task named '$TaskName' already exists; replacing it..."
     try {
@@ -204,7 +204,7 @@ try {
 }
 
 # -- Verify it was created ---------------------------------------------
-$created = Get-MandoTask
+$created = Get-PhonemoteTask
 if (-not $created) {
     Fail "The task was not created. Check the Task Scheduler."
 }

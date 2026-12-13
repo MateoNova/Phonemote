@@ -1,10 +1,10 @@
-# Remote access to Mando from outside your home
+# Remote access to Phonemote from outside your home
 
 The server listens on port 8765 of the PC. At home the local IP is enough; outside your home you have
 to "reach" that IP somehow. These are the options, ordered from best to worst for this case, with
 exact steps on Windows and their risks.
 
-> Mando has no HTTPS of its own: traffic goes over HTTP with the token in the URL or in the `X-Token`
+> Phonemote has no HTTPS of its own: traffic goes over HTTP with the token in the URL or in the `X-Token`
 > header. That is why, outside the LAN, you should use an encrypted tunnel or a VPN. Never expose the
 > port directly.
 
@@ -67,7 +67,7 @@ No port is opened on the router, traffic is end-to-end encrypted and it is free 
 1. Create an account at <https://login.tailscale.com> (Google, Microsoft, GitHub or email).
 2. **PC**: download the installer from <https://tailscale.com/download/windows> and run it. It asks for
    administrator rights to install the Windows service; that is the only elevation needed, and it is
-   the installer's, not Mando's.
+   the installer's, not Phonemote's.
 3. Sign in to the Tailscale client on the PC with the same account and leave the VPN connected.
 4. **Phone**: install Tailscale from the Play Store / App Store, sign in with the same account and turn
    the VPN on.
@@ -106,7 +106,7 @@ be `https://my-pc.tailxxxx.ts.net/?t=TOKEN`.
 - Risk: you depend on Tailscale's coordination infrastructure (traffic goes directly device to device).
   Protect the account with two-factor authentication and review the authorized devices in the admin
   console. If the PC's key expires, sign in again.
-- Remember that the Mando token is still behind the tunnel: do not share the URL.
+- Remember that the Phonemote token is still behind the tunnel: do not share the URL.
 
 > For most home setups this is the best option: nothing to change on the router, it works while the PC
 > is on, and it is free. In Modern Standby (S0) the PC may keep the connection for a while, but do not
@@ -131,7 +131,7 @@ Exposes the local server through Cloudflare's network without opening ports or t
    If you use the standalone executable, rename it to `cloudflared.exe` and keep it in a folder, for
    example `C:\Tools\cloudflared\`.
 
-2. With the Mando server already running, open another console and run:
+2. With the Phonemote server already running, open another console and run:
 
    ```powershell
    cloudflared tunnel --url http://localhost:8765
@@ -167,7 +167,7 @@ Exposes the local server through Cloudflare's network without opening ports or t
 - It is a service meant for testing: no availability guarantee or SLA.
 - TLS terminates at Cloudflare's edge, so Cloudflare can see the traffic (including the token) in
   clear. It is not end-to-end encrypted like Tailscale.
-- The URL is public: anyone who discovers it reaches Mando's screen. The token and `safe_mode` are
+- The URL is public: anyone who discovers it reaches Phonemote's screen. The token and `safe_mode` are
   your only defense. Set `"safe_mode": true` if you are only going to check status and media.
 
 ### Account mode, your own domain and Access (recommended if you are often away)
@@ -218,7 +218,7 @@ administrator privileges.
 7. **Access** (optional but strongly recommended): Cloudflare Zero Trust → Access → Applications → Add
    a self-hosted application with `mando.yourdomain.com`, and an access policy, for example
    "Allow → emails → your email". With Access, the browser asks for a code by email before reaching
-   Mando, and the token remains as a second barrier.
+   Phonemote, and the token remains as a second barrier.
 
 If you want the tunnel to start on its own, create a user scheduled task (like `install-task.ps1`) that
 runs `cloudflared tunnel run mando`. The Windows service mode (`cloudflared service install`) does
@@ -237,7 +237,7 @@ Similar to Cloudflare quick tunnel, with a free account.
    ngrok config add-authtoken YOUR_AUTH_TOKEN
    ```
 
-3. With the Mando server running:
+3. With the Phonemote server running:
 
    ```powershell
    ngrok http 8765
@@ -266,7 +266,7 @@ It technically works and has no middlemen, but it is the worst option on the lis
 
 ### Why not
 
-- **No encryption**: Mando speaks HTTP. Your token and screenshots would travel in clear over the
+- **No encryption**: Phonemote speaks HTTP. Your token and screenshots would travel in clear over the
   Internet; anyone on the cafe or hotel network can read them.
 - **Brute force and scans**: open ports receive automated scans within minutes. The token and the
   600 requests/minute limit help, but there is no account lockout and no HTTPS.
@@ -340,7 +340,7 @@ screen. The token is still required no matter what; the QR code adds no security
 Token stored by the server (`config.json`):
 
 ```powershell
-cd C:\Users\YOUR_USER\Mando
+cd C:\Users\YOUR_USER\phonemote
 (Get-Content .\config.json -Raw | ConvertFrom-Json).token
 ```
 
@@ -378,7 +378,7 @@ Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object Name, MacAddress, 
 Full link ready to copy to the phone:
 
 ```powershell
-$root = 'C:\Users\YOUR_USER\Mando'
+$root = 'C:\Users\YOUR_USER\phonemote'
 $t = (Get-Content "$root\config.json" -Raw | ConvertFrom-Json).token
 $ip = (Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }).IPv4Address.IPAddress
 if ($ip -is [array]) { $ip = $ip[0] }

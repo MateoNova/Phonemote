@@ -1,6 +1,6 @@
 'use strict';
 
-/* Mando — mobile web UI.
+/* Phonemote — mobile web UI.
    Vanilla JavaScript, no frameworks and no build step. Fully offline: it only
    talks to the PC server over fetch to /api/*. The token travels in the
    X-Token header (never in the address bar). */
@@ -523,7 +523,7 @@ function applyStatus(data) {
 
   // Header.
   el.machineName.textContent = data.machine || 'PC';
-  el.machineUser.textContent = data.user ? 'User: ' + data.user : 'Mando';
+  el.machineUser.textContent = data.user ? 'User: ' + data.user : 'Phonemote';
   const security = data.security || {};
   el.safeModeBanner.hidden = !security.safe_mode;
 

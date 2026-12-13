@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mando: Windows PC remote-control server, designed to be used from a phone.
+"""Phonemote: Windows PC remote-control server, designed to be used from a phone.
 
 Run:    py -3.12 server.py
 Open:   http://PC_IP:8765/?t=TOKEN   (the token lives in config.json)
@@ -987,11 +987,11 @@ def power_action(action: str, cfg: dict, power_state: PowerState, data: dict) ->
         return f"[dry-run] {action}"
 
     if action == "shutdown":
-        run_command(["shutdown", "/s", "/t", str(seconds), "/c", "Remote shutdown (Mando)"])
+        run_command(["shutdown", "/s", "/t", str(seconds), "/c", "Remote shutdown (Phonemote)"])
         power_state.schedule("shutdown", seconds)
         return f"shutting down in {seconds} s"
     if action == "restart":
-        run_command(["shutdown", "/r", "/t", str(seconds), "/c", "Remote restart (Mando)"])
+        run_command(["shutdown", "/r", "/t", str(seconds), "/c", "Remote restart (Phonemote)"])
         power_state.schedule("restart", seconds)
         return f"restarting in {seconds} s"
     if action == "sleep":
@@ -1126,7 +1126,7 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
 # HTTP server
 # ---------------------------------------------------------------------------
 
-class MandoServer(ThreadingHTTPServer):
+class PhonemoteServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
@@ -1173,8 +1173,8 @@ class MandoServer(ThreadingHTTPServer):
             return png
 
 
-class MandoHandler(BaseHTTPRequestHandler):
-    server_version = "Mando/" + VERSION
+class PhonemoteHandler(BaseHTTPRequestHandler):
+    server_version = "Phonemote/" + VERSION
     protocol_version = "HTTP/1.1"
 
     # -- helpers ------------------------------------------------------------
@@ -1395,16 +1395,16 @@ class MandoHandler(BaseHTTPRequestHandler):
 # Startup
 # ---------------------------------------------------------------------------
 
-def create_server(cfg: dict, host: str | None = None, port: int | None = None) -> MandoServer:
-    return MandoServer(
+def create_server(cfg: dict, host: str | None = None, port: int | None = None) -> PhonemoteServer:
+    return PhonemoteServer(
         (host or str(cfg.get("host", "0.0.0.0")), int(port or cfg.get("port", 8765))),
-        MandoHandler,
+        PhonemoteHandler,
         cfg,
     )
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Mando: PC remote control")
+    parser = argparse.ArgumentParser(description="Phonemote: PC remote control")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
@@ -1432,7 +1432,7 @@ def main(argv: list[str] | None = None) -> int:
     token = cfg.get("token")
     phone_url = access_url(cfg, port)
     print()
-    print("  Mando v" + VERSION + " - PC remote control")
+    print("  Phonemote v" + VERSION + " - PC remote control")
     print("  " + "-" * 52)
     print(f"  On this PC:   http://127.0.0.1:{port}/?t={token}")
     print(f"  From phone:   {phone_url}")

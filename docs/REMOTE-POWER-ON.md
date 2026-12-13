@@ -1,6 +1,6 @@
 # Turning the PC on remotely: what's possible and what isn't
 
-Mando controls a PC that is already running. **With the PC off there is no server, so Mando cannot turn
+Phonemote controls a PC that is already running. **With the PC off there is no server, so Phonemote cannot turn
 it on**: no process is listening on port 8765 and there is no API action for it. `/api/wol` answers 404
 "not available" on purpose: the contract does not include power-on. To "wake" the PC you need another
 device acting from outside: a smart plug, the network, the router or an always-on device.
@@ -27,7 +27,7 @@ With that, the "shut it fully down and turn it on from the phone" scenario is no
 3. **The router would have to forward the magic packet**: to wake over LAN, the router (or the sending
    device) needs the PC's MAC and a static ARP entry; if the PC is off, its ARP entry expires and the
    packet is lost. You need a reserved IP + static ARP on the router.
-4. **The server is not running**: even if the packet arrived, Mando plays no part in power-on.
+4. **The server is not running**: even if the packet arrived, Phonemote plays no part in power-on.
 
 ### Data observed on the development PC
 
@@ -103,7 +103,7 @@ MSS110/MSS310. Any plug with a phone app and scheduling works.
 
 **Daily use**
 
-1. From Mando: `shutdown` and wait for the countdown and for Windows to turn off.
+1. From Phonemote: `shutdown` and wait for the countdown and for Windows to turn off.
 2. From the plug's app: turn the plug off (or schedule it).
 3. When you want the PC: turn the plug on. The PC boots and, if a session logs in automatically, the
    server comes back through the scheduled task.
@@ -149,7 +149,7 @@ among the devices that can wake the machine; the cable is missing, and the BIOS 
 
 **Magic packet from an always-on device (standalone script)**
 
-Mando includes no power-on action; if you want to do it from a device on the network, this standalone
+Phonemote includes no power-on action; if you want to do it from a device on the network, this standalone
 script (not part of the project) sends the magic packet:
 
 ```python

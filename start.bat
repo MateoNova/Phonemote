@@ -1,8 +1,8 @@
 @echo off
 REM =====================================================================
-REM  Mando - start the server
+REM  Phonemote - start the server
 REM =====================================================================
-REM  Double-click this file to start the server and use Mando from the
+REM  Double-click this file to start the server and use Phonemote from the
 REM  browser of this PC or from your phone on the same Wi-Fi network.
 REM
 REM  The phone must be on the same Wi-Fi network. The first time, allow
@@ -13,7 +13,7 @@ REM  task installed with install-task.ps1).
 REM =====================================================================
 setlocal
 cd /d "%~dp0"
-title Mando - server
+title Phonemote - server
 
 REM -- Check that this folder is complete --------------------------------
 if not exist "server.py" (
@@ -66,7 +66,7 @@ if "%PAUSE%"=="1" (
 
 echo.
 echo   ============================================================
-echo    Mando
+echo    Phonemote
 echo    Remote control of this PC from your phone
 echo   ============================================================
 echo.

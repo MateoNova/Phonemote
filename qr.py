@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pure-Python QR code generator (standard library only).
 
-Built for the Mando server: it turns the phone access link into a QR served as
+Built for the Phonemote server: it turns the phone access link into a QR served as
 SVG (`/api/qr`) and into ASCII art for the console.
 
 Byte mode, error-correction levels L/M/Q/H, versions 1 to 10 (up to 213 bytes

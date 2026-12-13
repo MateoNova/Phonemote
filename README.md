@@ -1,4 +1,4 @@
-# Mando — control your Windows PC from your phone
+# Phonemote — control your Windows PC from your phone
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
 interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, drive
@@ -55,14 +55,14 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
    so you see the QR code right away. Or start it by hand in a console:
 
    ```powershell
-   cd C:\Users\YOUR_USER\Mando
+   cd C:\Users\YOUR_USER\phonemote
    py -3.12 server.py
    ```
 
    On first run a `config.json` is created with a random token.
 
 2. The console prints the **phone URL** (`http://IP:8765/?t=TOKEN`) and an **ASCII QR code**. Point
-   your phone camera at the QR code: it opens Mando directly. The phone must be on the same Wi-Fi as
+   your phone camera at the QR code: it opens Phonemote directly. The phone must be on the same Wi-Fi as
    the PC.
 
 3. If you would rather not scan the console: open `http://127.0.0.1:8765/?t=TOKEN` in the PC browser.
@@ -233,7 +233,7 @@ Changing `token` invalidates the saved token on phones: open the `?t=...` link a
   or Cloudflare Tunnel/ngrok with HTTPS. See [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md).
 - **Firewall**: Windows asks the first time. Allow it only on **private** networks. If you denied the
   prompt, create the rule as administrator:
-  `New-NetFirewallRule -DisplayName "Mando (8765)" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow -Profile Private`
+  `New-NetFirewallRule -DisplayName "Phonemote (8765)" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow -Profile Private`
 - **Screen privacy**: the Mirror tab (and `/api/screenshot`) shows the PC screen: a capture can leave
   emails, passwords or messages in view. Avoid having secrets on screen if you will use the Mirror tab
   near other people. The Mirror tab runs over HTTP without TLS of its own: at home it does not matter;
@@ -246,7 +246,7 @@ A **user** scheduled task, no administrator required. It runs `start.bat` at log
 window, 3 retries if the server crashes, and replaces a previous installation.
 
 ```powershell
-cd C:\Users\YOUR_USER\Mando
+cd C:\Users\YOUR_USER\phonemote
 powershell -ExecutionPolicy Bypass -File .\install-task.ps1
 ```
 
@@ -262,7 +262,7 @@ To start it right away without signing out and back in:
 powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -StartNow
 ```
 
-Checks: `Get-ScheduledTask -TaskName Mando`; history in Event Viewer → Applications and Services Logs
+Checks: `Get-ScheduledTask -TaskName Phonemote`; history in Event Viewer → Applications and Services Logs
 → Microsoft → Windows → TaskScheduler. The server starts when the user logs on; if the PC reboots and
 nobody logs in, it does not start. The task uses `--no-pause`, so it does not open a browser.
 
@@ -422,7 +422,7 @@ http://127.0.0.1:8765/api/qr?t=TOKEN
 ## Project layout
 
 ```
-mando/
+phonemote/
   server.py            HTTP backend + API
   qr.py                QR generator (pure Python, no dependencies)
   config.example.json  template with every field (placeholder token, no real secrets)

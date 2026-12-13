@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d1117">
-  <meta name="description" content="Mando: control your Windows PC from your phone.">
+  <meta name="description" content="Phonemote: control your Windows PC from your phone.">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Mando</title>
+  <title>Phonemote</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
@@ -144,7 +144,7 @@
   <div id="token-screen" class="token-screen">
     <div class="token-card">
       <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
-      <h1>Mando</h1>
+      <h1>Phonemote</h1>
       <p class="intro">Control this PC from your phone. Paste the access token shown on the PC.</p>
       <p id="token-notice" class="token-notice" role="alert" hidden></p>
       <form id="token-form" novalidate>
@@ -159,7 +159,7 @@
         <h2>Connect from your phone</h2>
         <p class="qr-card-title">Scan this QR code with your phone</p>
         <img id="token-qr-image" class="qr-image" width="260" height="260"
-             alt="QR code with the link to open Mando on your phone">
+             alt="QR code with the link to open Phonemote on your phone">
         <p id="token-qr-link" class="qr-link"></p>
         <button id="token-qr-copy" class="button secondary" type="button">Copy link</button>
         <button id="token-qr-hide" class="button ghost" type="button">Hide QR code</button>
@@ -175,7 +175,7 @@
       <h2 id="qr-title">Connect from your phone</h2>
       <p class="qr-card-title">Scan this QR code with your phone</p>
       <img id="qr-image" class="qr-image" width="260" height="260"
-           alt="QR code with the link to open Mando on your phone">
+           alt="QR code with the link to open Phonemote on your phone">
       <p id="qr-link" class="qr-link"></p>
       <button id="qr-copy" class="button secondary" type="button">Copy link</button>
       <button id="qr-hide" class="button ghost" type="button">Hide QR code</button>
@@ -189,7 +189,7 @@
             <span id="machine-name">PC</span>
           </p>
           <p class="header-sub">
-            <span id="machine-user">Mando</span>
+            <span id="machine-user">Phonemote</span>
             <span class="separator" aria-hidden="true">·</span>
             <span id="connection-text" aria-live="polite">Connecting…</span>
           </p>
@@ -208,7 +208,7 @@
 
     <!-- Tabs: on phones they are pinned to the bottom; on desktop they stay above
          the content because they come first in the document. -->
-    <nav class="tabs" aria-label="Mando sections">
+    <nav class="tabs" aria-label="Phonemote sections">
       <div class="tabs-inner" role="tablist" aria-label="Sections">
         <button id="tab-power" class="tab active" type="button" role="tab"
                 aria-selected="true" aria-controls="view-power" data-tab="power">

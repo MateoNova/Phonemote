@@ -1,4 +1,4 @@
-"""Tests for the Mando server. They never run real actions (MANDO_DRY_RUN=1).
+"""Tests for the Phonemote server. They never run real actions (MANDO_DRY_RUN=1).
 
 Run:  py -3.12 -m unittest discover -s tests -v
 """
