@@ -51,7 +51,8 @@ normal use, far less than the Mirror tab.
   Settings), tap to left click, press and hold and then drag to drag and drop (it sends
   `mouse_down`/`mouse_up` around the movement), drag two fingers vertically to scroll, two-finger tap
   to right-click. The labelled mouse row sends `click` with `button` set to `left`, `middle` or
-  `right`, and the vertical rocker scrolls one notch per tap.
+  `right`, and the vertical rocker scrolls one notch per tap and repeats with a growing step while you
+  hold it (base rate from the **Scroll speed** setting).
 - **🎯 Precision**: the chip under the pad slows the pointer to the **Precision speed** set in
   Settings (default 25 %) and sends the same small requests. It helps a lot over a tunnel, where every
   request carries extra round-trip time and a shaky finger is harder to correct.
