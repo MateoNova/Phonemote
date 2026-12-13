@@ -26,11 +26,10 @@ const SCROLL_STEP_PX = 16;        // finger pixels per wheel notch
 const SCROLL_NOTCH = 120;         // wheel units per notch (contract)
 const SCROLL_THROTTLE_MS = 60;    // minimum time between scroll requests
 
-// Progressive rocker scroll: base repeat interval per "Scroll speed" setting.
-const SCROLL_SPEED_MS = { slow: 200, standard: 120, fast: 80 };
-const SCROLL_RAMP_MS = 450;       // hold time needed for each extra notch in the ramp
-const SCROLL_MAX_NOTCHES = 4;     // cap of the ramped delta (contract: dy units × 120)
-const SCROLL_MAX_IN_FLIGHT = 3;   // never queue more than three scroll requests
+// Remote rocker: hold starts a server-side 60 Hz scroll loop. The Scroll speed
+// setting maps to the loop speed the PC understands (1..10).
+const SCROLL_SPEED_LEVELS = { slow: 2, standard: 5, fast: 8 };
+const SCROLL_HOLD_DELAY_MS = 140; // press longer than this starts the continuous loop
 
 // Settings defaults.
 const SETTINGS_DEFAULTS = {
@@ -863,7 +862,7 @@ function onActionClick(event) {
       delete button.dataset.pointerHandled;
       return;
     }
-    sendScrollNotch(Number(button.dataset.dy) < 0 ? -1 : 1, 1);
+    sendScrollNotch(Number(button.dataset.dy) < 0 ? -1 : 1);
     return;
   }
   // Mouse buttons act on the cursor: send any movement still pending first.
@@ -1001,24 +1000,19 @@ function trackpadIgnored() {
   return !token || mirror.keyboardOpen;
 }
 
-/* ---------- Remote rocker: tap = one notch, hold = progressive scrolling ---------- */
+/* ---------- Remote rocker: tap = one notch, hold = server-side scroll loop ---------- */
 
 const scrollHold = {
-  active: false,
+  active: false,   // a pointer is currently down on a rocker button
+  started: false,  // the 140 ms hold fired and scroll_start was sent
   button: null,
   direction: 1,
-  startedAt: 0,
   timer: null,
-  inFlight: 0
+  startPromise: null
 };
 
-function scrollIntervalMs() {
-  return SCROLL_SPEED_MS[settings.scrollSpeed] || SCROLL_SPEED_MS.standard;
-}
-
-/* Notches per tick grow with the time held (1 -> 2 -> 3 -> 4, capped). */
-function scrollNotches(elapsedMs) {
-  return Math.min(SCROLL_MAX_NOTCHES, 1 + Math.floor(elapsedMs / SCROLL_RAMP_MS));
+function scrollSpeedLevel() {
+  return SCROLL_SPEED_LEVELS[settings.scrollSpeed] || SCROLL_SPEED_LEVELS.standard;
 }
 
 function initScrollRocker() {
@@ -1044,59 +1038,71 @@ function startScrollHold(button, event) {
   }
   event.preventDefault();
   button.dataset.pointerHandled = 'yes'; // the click that follows must not resend it
-  stopScrollHold();
-  const direction = Number(button.dataset.dy) < 0 ? -1 : 1;
+  stopScrollHold(); // a new press replaces any loop that is still running
   scrollHold.active = true;
+  scrollHold.started = false;
   scrollHold.button = button;
-  scrollHold.direction = direction;
-  scrollHold.startedAt = performance.now();
+  scrollHold.direction = Number(button.dataset.dy) < 0 ? -1 : 1;
   button.dataset.holding = 'yes';
   vibrate(6);
-  sendScrollNotch(direction, 1); // immediate first notch, even for a quick tap
-  scrollHold.timer = window.setTimeout(scrollHoldTick, scrollIntervalMs());
+  // Short press: the pointerup decides between a plain tap and a hold.
+  scrollHold.timer = window.setTimeout(startScrollLoop, SCROLL_HOLD_DELAY_MS);
 }
 
-function scrollHoldTick() {
+/* Still held after the delay: hand the scrolling over to the PC's wheel loop. */
+function startScrollLoop() {
+  scrollHold.timer = null;
   if (!scrollHold.active) {
     return;
   }
-  const elapsed = performance.now() - scrollHold.startedAt;
-  sendScrollNotch(scrollHold.direction, scrollNotches(elapsed));
-  scrollHold.timer = window.setTimeout(scrollHoldTick, scrollIntervalMs());
+  scrollHold.started = true;
+  scrollHold.startPromise = sendScrollAction({
+    action: 'scroll_start',
+    dy: scrollHold.direction * SCROLL_NOTCH,
+    speed: scrollSpeedLevel()
+  });
 }
 
+/* Release anywhere: quick tap = one notch, a started hold stops the loop. */
 function stopScrollHold() {
   if (!scrollHold.active) {
     return;
   }
+  const direction = scrollHold.direction;
+  const wasStarted = scrollHold.started;
+  const startPromise = scrollHold.startPromise;
   scrollHold.active = false;
+  scrollHold.started = false;
+  scrollHold.startPromise = null;
   window.clearTimeout(scrollHold.timer);
   scrollHold.timer = null;
   if (scrollHold.button) {
     delete scrollHold.button.dataset.holding;
   }
   scrollHold.button = null;
+  if (wasStarted) {
+    // Wait for the scroll_start result so scroll_stop can never overtake it.
+    Promise.resolve(startPromise).then(() => sendScrollAction({ action: 'scroll_stop' }));
+  } else {
+    sendScrollAction({ action: 'scroll', dy: direction * SCROLL_NOTCH });
+  }
 }
 
 /* Fire-and-forget POST: holding never waits for the previous response. */
-async function sendScrollNotch(direction, notches) {
-  if (!token || scrollHold.inFlight >= SCROLL_MAX_IN_FLIGHT) {
+async function sendScrollAction(body) {
+  if (!token) {
     return;
   }
-  scrollHold.inFlight += 1;
-  try {
-    const response = await apiRequest('/api/action', {
-      method: 'POST',
-      body: { action: 'scroll', dy: direction * SCROLL_NOTCH * notches }
-    });
-    if (response.status === 401) {
-      sessionExpired();
-      return;
-    }
-    markConnection(!response.offline);
-  } finally {
-    scrollHold.inFlight -= 1;
+  const response = await apiRequest('/api/action', { method: 'POST', body: body });
+  if (response.status === 401) {
+    sessionExpired();
+    return;
   }
+  markConnection(!response.offline);
+}
+
+function sendScrollNotch(direction) {
+  return sendScrollAction({ action: 'scroll', dy: direction * SCROLL_NOTCH });
 }
 
 function vibrate(milliseconds) {
