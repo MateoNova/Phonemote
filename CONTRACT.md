@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.9
+# Phonemote HTTP API — v1.10
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -28,13 +28,13 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.9"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.10"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
 - Simple per-IP rate limit: `requests_per_minute` (default 600) for normal requests,
-  6000/min for pointer actions (`move_mouse`, `scroll`, `click`, `double_click`, `mouse_down`,
-  `mouse_up`, `move_mouse_at`, `click_at`, `mouse_down_at`, `mouse_up_at`) because
+  6000/min for pointer actions (`move_mouse`, `scroll`, `scroll_start`, `scroll_stop`, `click`,
+  `double_click`, `mouse_down`, `mouse_up`, `move_mouse_at`, `click_at`, `mouse_down_at`, `mouse_up_at`) because
   the touchpad sends a lot of them. `/api/stream` has its own limit,
   `stream_requests_per_minute` (default 3600 = 60/s). Over the limit → 429.
 
@@ -48,7 +48,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.9",
+  "ok": true, "version": "1.10",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -63,8 +63,9 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   "security": {"safe_mode": false, "shutdown_pending": true, "seconds_left": 12},
   "actions": ["shutdown","restart","sleep","cancel_shutdown","lock","sign_out",
               "media","open_url","open_app","screenshot","move_mouse","scroll",
-              "click","double_click","mouse_down","mouse_up","move_mouse_at","click_at",
-              "mouse_down_at","mouse_up_at","key","type_text"],
+              "scroll_start","scroll_stop","click","double_click","mouse_down",
+              "mouse_up","move_mouse_at","click_at","mouse_down_at","mouse_up_at",
+              "key","type_text"],
   "apps": [{"id": "chrome", "name": "Chrome"}]
 }
 ```
@@ -97,6 +98,8 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `screenshot` | `monitor` (optional), `width` (optional) | `{"ok":true,"png_base64":"..."}` (max 1600 px wide, compressed PNG) |
 | `move_mouse` | `dx`, `dy` (-3000..3000) | relative ctypes SetCursorPos |
 | `scroll` | `dy` (-2000..2000) | vertical wheel: `dy>0` scrolls up, `dy<0` scrolls down (1 unit = 1 notch = 120) |
+| `scroll_start` | `dy` (sign, non-zero), `speed` (1..10, default 5) | starts a continuous 60 Hz wheel loop on the server: `dy>0` scrolls up, `dy<0` down. Fractional wheel units give smooth, pixel-level scrolling in Chromium/Edge. Cancels any running loop; it stops after 15 s or on `scroll_stop` |
+| `scroll_stop` | — | stops the loop and returns `{"frames": N, "units": N, "duration_ms": N}` (stopping an idle loop is a no-op) |
 | `click` | `button`: `left`\|`right`\|`middle` | SendInput mouse (press and release) |
 | `double_click` | `button`: `left`\|`right`\|`middle` (default `left`) | two SendInput press/release pairs with 50 ms between them |
 | `mouse_down` | `button`: `left`\|`right`\|`middle` | SendInput mouse, button down (for dragging) |

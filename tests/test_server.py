@@ -10,6 +10,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -325,6 +326,40 @@ class TestHttp(unittest.TestCase):
         status, data = self.s.action("scroll", dy=99999)
         self.assertEqual(status, 200)
         self.assertIn("scroll 2000", data["message"])
+
+    # -- continuous scrolling v1.10 ----------------------------------------
+    def test_smooth_scroll(self):
+        status, data = self.s.action("scroll_start", dy=-120, speed=6)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["direction"], "down")
+        self.assertEqual(data["speed"], 6)
+        time.sleep(0.30)
+        status, data = self.s.action("scroll_stop")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(data["frames"], 8, data)
+        self.assertGreater(data["units"], 0)
+        self.assertGreater(data["duration_ms"], 200)
+
+    def test_smooth_scroll_direction_and_restart(self):
+        status, data = self.s.action("scroll_start", dy=120, speed=3)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["direction"], "up")
+        # Starting again cancels the previous loop instead of stacking two.
+        status, _ = self.s.action("scroll_start", dy=-120, speed=3)
+        self.assertEqual(status, 200)
+        status, data = self.s.action("scroll_stop")
+        self.assertEqual(status, 200)
+
+    def test_smooth_scroll_validation(self):
+        status, _ = self.s.action("scroll_start", dy=0)
+        self.assertEqual(status, 400)
+        status, data = self.s.action("scroll_start", dy=120, speed=99)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["speed"], 10)  # clamped, never rejected
+        self.s.action("scroll_stop")
+        status, data = self.s.action("scroll_stop")  # stopping an idle loop is fine
+        self.assertEqual(status, 200)
+        self.assertEqual(data["frames"], 0)
 
     def test_mouse_down_and_up(self):
         for action in ("mouse_down", "mouse_up"):

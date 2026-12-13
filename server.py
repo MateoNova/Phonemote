@@ -39,7 +39,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.9"
+VERSION = "1.10"
 IS_WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
@@ -95,7 +95,8 @@ for _n in range(1, 13):
 AVAILABLE_ACTIONS = [
     "shutdown", "restart", "sleep", "cancel_shutdown", "lock",
     "sign_out", "media", "open_url", "open_app", "screenshot",
-    "move_mouse", "scroll", "click", "double_click", "mouse_down", "mouse_up",
+    "move_mouse", "scroll", "scroll_start", "scroll_stop",
+    "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
     "key", "type_text",
 ]
@@ -103,7 +104,8 @@ AVAILABLE_ACTIONS = [
 # Pointer actions: the touch pad and the mirror send many per second, so they
 # get their own (much higher) limit and never block normal use.
 POINTER_ACTIONS = frozenset({
-    "move_mouse", "scroll", "click", "double_click", "mouse_down", "mouse_up",
+    "move_mouse", "scroll", "scroll_start", "scroll_stop",
+    "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
 })
 
@@ -140,6 +142,70 @@ def is_dry_run() -> bool:
 # Virtual cursor used in dry-run so /api/status still reports a position and the
 # phone can draw its cursor map without touching a real desktop.
 _DRY_CURSOR = {"x": 0, "y": 0}
+
+# Smooth scrolling: a single long-press on the phone's rocker starts a 60 Hz
+# wheel loop on this side, so the movement is continuous and pixel-level instead
+# of a jump per phone frame. One notch is 120 wheel units; the speed setting
+# scales the units per second.
+SCROLL_UNITS_PER_SECOND_PER_SPEED = 360   # speed 5 -> 1800 units/s (~15 notches/s)
+SCROLL_MAX_SECONDS = 15.0
+_SMOOTH = {"stop": None, "frames": 0, "units": 0, "started": 0.0}
+_SMOOTH_LOCK = threading.Lock()
+
+
+def stop_smooth_scroll() -> dict:
+    """Stop the wheel loop (safe when nothing runs) and report what it did."""
+    with _SMOOTH_LOCK:
+        stop = _SMOOTH["stop"]
+        if stop is not None:
+            stop.set()
+        duration = 0
+        if _SMOOTH["started"]:
+            duration = int((time.monotonic() - _SMOOTH["started"]) * 1000)
+        return {"frames": _SMOOTH["frames"], "units": _SMOOTH["units"],
+                "duration_ms": duration}
+
+
+def start_smooth_scroll(direction: int, speed: int) -> dict:
+    """Start a continuous wheel scroll (direction -1 down, +1 up) and return at once."""
+    stop_smooth_scroll()
+    stop = threading.Event()
+    dry = is_dry_run()
+    units_per_second = max(1, min(10, speed)) * SCROLL_UNITS_PER_SECOND_PER_SPEED
+    started = time.monotonic()
+    with _SMOOTH_LOCK:
+        _SMOOTH.update({"stop": stop, "frames": 0, "units": 0, "started": started})
+
+    def loop() -> None:
+        carry = 0.0
+        previous = time.monotonic()
+        try:
+            while not stop.wait(0.008):
+                now = time.monotonic()
+                elapsed = min(now - previous, 0.05)  # clamp after a busy hiccup
+                previous = now
+                carry += units_per_second * elapsed
+                units = int(carry)
+                if units > 0:
+                    carry -= units
+                    if not dry:
+                        try:
+                            _wheel_units(direction * units)
+                        except OSError:
+                            break
+                    with _SMOOTH_LOCK:
+                        if _SMOOTH["stop"] is stop:
+                            _SMOOTH["frames"] += 1
+                            _SMOOTH["units"] += abs(units)
+                if now - started > SCROLL_MAX_SECONDS:
+                    break
+        finally:
+            stop.set()
+
+    threading.Thread(target=loop, name="smooth-scroll", daemon=True).start()
+    return {"message": "smooth scroll started", "speed": speed,
+            "direction": "up" if direction > 0 else "down"}
+
 
 
 def local_ip() -> str:
@@ -512,6 +578,13 @@ if IS_WINDOWS:
             mi=MOUSEINPUT(0, 0, (notches * 120) & 0xFFFFFFFF, 0x0800, 0, 0)))
         _user32.SendInput(1, ctypes.byref(movement), ctypes.sizeof(INPUT))
 
+    def _wheel_units(units: int) -> None:
+        """Wheel with raw delta units: 120 = one notch, smaller values give the
+        apps that support it (Chromium/Edge) a continuous, pixel-level scroll."""
+        movement = INPUT(type=0, union=_INPUT_UNION(
+            mi=MOUSEINPUT(0, 0, (units & 0xFFFFFFFF), 0x0800, 0, 0)))
+        _user32.SendInput(1, ctypes.byref(movement), ctypes.sizeof(INPUT))
+
     def _move_cursor_abs(x: int, y: int) -> None:
         if not _user32.SetCursorPos(int(x), int(y)):
             raise OSError("could not move the cursor")
@@ -548,6 +621,9 @@ else:  # pragma: no cover - the project is Windows-only
         raise OSError("Windows only")
 
     def _wheel(notches: int) -> None:
+        raise OSError("Windows only")
+
+    def _wheel_units(units: int) -> None:
         raise OSError("Windows only")
 
     def _move_cursor_abs(x: int, y: int) -> None:
@@ -1090,6 +1166,15 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
             return {"message": f"[dry-run] mouse {dx},{dy}"}
         _move_cursor_relative(dx, dy)
         return {"message": f"mouse moved {dx},{dy}"}
+    if action == "scroll_start":
+        dy = _int_clamped(data.get("dy"), -2000, 2000, 0)
+        if dy == 0:
+            raise ActionError("dy cannot be 0")
+        speed = _int_clamped(data.get("speed"), 1, 10, 5)
+        return start_smooth_scroll(1 if dy > 0 else -1, speed)
+    if action == "scroll_stop":
+        info = stop_smooth_scroll()
+        return {"message": "smooth scroll stopped", **info}
     if action == "scroll":
         dy = _int_clamped(data.get("dy"), -2000, 2000, 0)
         if dy == 0:
