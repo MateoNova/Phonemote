@@ -1,0 +1,50 @@
+{
+  "host": "0.0.0.0",
+  "port": 8765,
+  "token": "CHANGE_ME_32_RANDOM_CHARS",
+  "safe_mode": false,
+  "shutdown_seconds": 20,
+  "requests_per_minute": 600,
+  "apps": [
+    {
+      "id": "chrome",
+      "name": "Chrome",
+      "path": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    },
+    {
+      "id": "edge",
+      "name": "Edge",
+      "path": "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+    },
+    {
+      "id": "firefox",
+      "name": "Firefox",
+      "path": "C:\\Program Files\\Mozilla Firefox\\firefox.exe"
+    },
+    {
+      "id": "vscode",
+      "name": "VS Code",
+      "path": "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe"
+    },
+    {
+      "id": "explorer",
+      "name": "File Explorer",
+      "path": "explorer.exe"
+    },
+    {
+      "id": "notepad",
+      "name": "Notepad",
+      "path": "notepad.exe"
+    },
+    {
+      "id": "calculator",
+      "name": "Calculator",
+      "path": "calc.exe"
+    }
+  ],
+  "allowed_domains": [],
+  "public_url": "",
+  "stream_width": 1280,
+  "stream_quality": 70,
+  "stream_requests_per_minute": 3600
+}

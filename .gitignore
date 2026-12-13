@@ -1,0 +1,19 @@
+# Local configuration and runtime files — never commit these
+config.json
+mando.log
+mando.log.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
