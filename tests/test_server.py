@@ -1,0 +1,627 @@
+﻿"""Tests for the Mando server. They never run real actions (MANDO_DRY_RUN=1).
+
+Run:  py -3.12 -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ["MANDO_DRY_RUN"] = "1"  # never touch real power state
+
+import server  # noqa: E402
+import qr  # noqa: E402
+
+TOKEN = "test-token-123456"
+
+
+def base_config(**changes) -> dict:
+    cfg = {
+        "host": "127.0.0.1",
+        "port": 0,
+        "token": TOKEN,
+        "safe_mode": False,
+        "shutdown_seconds": 20,
+        "requests_per_minute": 1000,
+        "apps": [{"id": "notepad", "name": "Notepad", "path": "notepad.exe"}],
+        "allowed_domains": [],
+        "public_url": "",
+    }
+    cfg.update(changes)
+    return cfg
+
+
+class RunningServer:
+    """Start the real server on a background thread, on a free port."""
+
+    def __init__(self, **changes) -> None:
+        self.cfg = base_config(**changes)
+        self.srv = server.create_server(self.cfg, "127.0.0.1", 0)
+        self.port = self.srv.server_address[1]
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.thread.join(timeout=5)
+
+    # -- requests -----------------------------------------------------------
+    def request(self, method: str, path: str, body: dict | None = None,
+                token: str | None = TOKEN) -> tuple[int, bytes, str]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {}
+        if token is not None:
+            headers["X-Token"] = token
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        connection.request(method, path, body=data, headers=headers)
+        response = connection.getresponse()
+        content = response.read()
+        mime = response.getheader("Content-Type", "")
+        connection.close()
+        return response.status, content, mime
+
+    def get_json(self, path: str, token: str | None = TOKEN) -> tuple[int, dict]:
+        status, content, _ = self.request("GET", path, token=token)
+        return status, json.loads(content or b"{}")
+
+    def action(self, action: str, token: str | None = TOKEN, **params) -> tuple[int, dict]:
+        body = {"action": action}
+        body.update(params)
+        status, content, _ = self.request("POST", "/api/action", body, token=token)
+        return status, json.loads(content or b"{}")
+
+
+class TestConfig(unittest.TestCase):
+    def test_creates_config_with_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            cfg = server.load_config(path)
+            self.assertTrue(path.is_file())
+            self.assertGreaterEqual(len(cfg["token"]), 20)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["token"], cfg["token"])
+            self.assertIn("apps", saved)
+            self.assertFalse(saved["safe_mode"])
+
+    def test_respects_existing_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"token": "abc", "port": 9000, "safe_mode": True}),
+                            encoding="utf-8")
+            cfg = server.load_config(path)
+            self.assertEqual(cfg["token"], "abc")
+            self.assertEqual(cfg["port"], 9000)
+            self.assertTrue(cfg["safe_mode"])
+
+    def test_token_from_environment(self):
+        previous = os.environ.get("MANDO_TOKEN")
+        os.environ["MANDO_TOKEN"] = "from-environment"
+        try:
+            cfg = server.load_config(Path(tempfile.gettempdir()) / "missing-mando.json")
+            self.assertEqual(cfg["token"], "from-environment")
+        finally:
+            if previous is None:
+                os.environ.pop("MANDO_TOKEN", None)
+            else:
+                os.environ["MANDO_TOKEN"] = previous
+
+
+class TestHttp(unittest.TestCase):
+    def setUp(self):
+        self.s = RunningServer()
+
+    def tearDown(self):
+        self.s.stop()
+
+    # -- authentication -----------------------------------------------------
+    def test_health_without_token(self):
+        status, data = self.s.get_json("/api/health", token=None)
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+
+    def test_status_without_token_401(self):
+        status, data = self.s.get_json("/api/status", token=None)
+        self.assertEqual(status, 401)
+        self.assertFalse(data["ok"])
+
+    def test_token_via_query(self):
+        status, data = self.s.get_json(f"/api/status?t={TOKEN}", token=None)
+        self.assertEqual(status, 200)
+
+    def test_action_without_token_401(self):
+        status, data = self.s.action("media", token=None, key="play_pause")
+        self.assertEqual(status, 401)
+
+    # -- status -------------------------------------------------------------
+    def test_status_fields(self):
+        status, data = self.s.get_json("/api/status")
+        self.assertEqual(status, 200)
+        for key in ("machine", "user", "time", "uptime_s", "power", "network",
+                    "windows", "monitors", "security", "actions", "apps"):
+            self.assertIn(key, data)
+        self.assertIn("safe_mode", data["security"])
+        self.assertIn("shutdown_pending", data["security"])
+        self.assertEqual(data["apps"], [{"id": "notepad", "name": "Notepad"}])
+
+    def test_status_monitor_structure(self):
+        _, data = self.s.get_json("/api/status")
+        self.assertIsInstance(data["monitors"], list)
+        for i, monitor in enumerate(data["monitors"], start=1):
+            self.assertEqual(monitor["index"], i)
+            for key in ("primary", "x", "y", "width", "height"):
+                self.assertIn(key, monitor)
+            self.assertGreater(monitor["width"], 0)
+            self.assertGreater(monitor["height"], 0)
+
+    # -- basic actions ------------------------------------------------------
+    def test_media(self):
+        status, data = self.s.action("media", key="play_pause")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+
+    def test_media_invalid_key(self):
+        status, data = self.s.action("media", key="selfdestruct")
+        self.assertEqual(status, 400)
+        self.assertFalse(data["ok"])
+
+    def test_unknown_action(self):
+        status, data = self.s.action("hack")
+        self.assertEqual(status, 400)
+
+    def test_invalid_json(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.s.port, timeout=10)
+        connection.request("POST", "/api/action", body=b"{this is not json",
+                           headers={"X-Token": TOKEN, "Content-Type": "application/json"})
+        response = connection.getresponse()
+        data = json.loads(response.read() or b"{}")
+        connection.close()
+        self.assertEqual(response.status, 400)
+        self.assertFalse(data["ok"])
+
+    def test_type_text_limit(self):
+        status, _ = self.s.action("type_text", text="x" * 501)
+        self.assertEqual(status, 400)
+
+    # -- power --------------------------------------------------------------
+    def test_shutdown_requires_confirm(self):
+        status, data = self.s.action("shutdown", confirm=False)
+        self.assertEqual(status, 400)
+        self.assertIn("confirm", data["error"])
+
+    def test_shutdown_and_cancel(self):
+        status, data = self.s.action("shutdown", confirm=True, seconds=60)
+        self.assertEqual(status, 200)
+        _, info = self.s.get_json("/api/status")
+        self.assertTrue(info["security"]["shutdown_pending"])
+        self.assertGreater(info["security"]["seconds_left"], 0)
+
+        status, data = self.s.action("cancel_shutdown")
+        self.assertEqual(status, 200)
+        _, info = self.s.get_json("/api/status")
+        self.assertFalse(info["security"]["shutdown_pending"])
+
+    def test_cancel_without_pending(self):
+        status, data = self.s.action("cancel_shutdown")
+        self.assertEqual(status, 400)
+
+    def test_safe_mode_blocks(self):
+        self.s.srv.cfg["safe_mode"] = True
+        try:
+            status, data = self.s.action("shutdown", confirm=True)
+            self.assertEqual(status, 403)
+            self.assertIn("safe mode", data["error"])
+            _, info = self.s.get_json("/api/status")
+            self.assertTrue(info["security"]["safe_mode"])
+            self.assertNotIn("shutdown", info["actions"])
+        finally:
+            self.s.srv.cfg["safe_mode"] = False
+
+    # -- url / apps ---------------------------------------------------------
+    def test_url_invalid_scheme(self):
+        for bad in ("file:///C:/Windows/notepad.exe", "javascript:alert(1)", "ftp://x.com"):
+            status, data = self.s.action("open_url", url=bad)
+            self.assertEqual(status, 400, bad)
+
+    def test_url_empty(self):
+        status, _ = self.s.action("open_url", url="")
+        self.assertEqual(status, 400)
+
+    def test_unknown_app(self):
+        status, _ = self.s.action("open_app", app="does-not-exist")
+        self.assertEqual(status, 400)
+
+    def test_valid_app(self):
+        status, data = self.s.action("open_app", app="notepad")
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+
+    def test_allowed_domains(self):
+        self.s.srv.cfg["allowed_domains"] = ["*.youtube.com", "github.com"]
+        status, _ = self.s.action("open_url", url="https://evil.example/x")
+        self.assertEqual(status, 400)
+        status, _ = self.s.action("open_url", url="https://www.youtube.com/watch?v=1")
+        self.assertEqual(status, 200)
+        status, _ = self.s.action("open_url", url="https://github.com/")
+        self.assertEqual(status, 200)
+
+    # -- screenshot and static files ---------------------------------------
+    def test_screenshot_get(self):
+        status, content, mime = self.s.request("GET", f"/api/screenshot?t={TOKEN}")
+        self.assertEqual(status, 200)
+        self.assertEqual(mime, "image/png")
+        self.assertTrue(content.startswith(b"\x89PNG"))
+
+    def test_screenshot_width_clamped(self):
+        for width in ("800", "10", "99999", "abc"):
+            status, content, mime = self.s.request(
+                "GET", f"/api/screenshot?t={TOKEN}&width={width}")
+            self.assertEqual(status, 200, width)
+            self.assertEqual(mime, "image/png")
+            self.assertTrue(content.startswith(b"\x89PNG"))
+
+    def test_screenshot_action(self):
+        status, data = self.s.action("screenshot")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["png_base64"])
+
+    # -- pointer v1.1 -------------------------------------------------------
+    def test_move_mouse(self):
+        status, data = self.s.action("move_mouse", dx=10, dy=-5)
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+
+    def test_scroll(self):
+        status, data = self.s.action("scroll", dy=3)
+        self.assertEqual(status, 200)
+        self.assertIn("scroll 3", data["message"])
+        status, data = self.s.action("scroll", dy=-2)
+        self.assertEqual(status, 200)
+        self.assertIn("scroll -2", data["message"])
+
+    def test_scroll_zero(self):
+        status, _ = self.s.action("scroll", dy=0)
+        self.assertEqual(status, 400)
+
+    def test_scroll_clamped(self):
+        status, data = self.s.action("scroll", dy=99999)
+        self.assertEqual(status, 200)
+        self.assertIn("scroll 2000", data["message"])
+
+    def test_mouse_down_and_up(self):
+        for action in ("mouse_down", "mouse_up"):
+            status, data = self.s.action(action, button="left")
+            self.assertEqual(status, 200, action)
+            self.assertIn("dry-run", data["message"])
+        status, _ = self.s.action("mouse_down", button="middle")
+        self.assertEqual(status, 400)
+        status, _ = self.s.action("click", button="middle")
+        self.assertEqual(status, 400)
+
+    def test_screenshot_specific_monitor(self):
+        available = len(server.monitor_regions())
+        connection = http.client.HTTPConnection("127.0.0.1", self.s.port, timeout=10)
+        connection.request("GET", f"/api/screenshot?t={TOKEN}&monitor=1")
+        response = connection.getresponse()
+        content = response.read()
+        header = response.getheader("X-Monitors", "")
+        connection.close()
+        if available == 0:
+            self.assertEqual(response.status, 400)
+        else:
+            self.assertEqual(response.status, 200)
+            self.assertTrue(content.startswith(b"\x89PNG"))
+            self.assertEqual(header, str(available))
+
+    def test_screenshot_invalid_monitor(self):
+        for bad in ("999", "abc", "-1"):
+            status, data = self.s.get_json(f"/api/screenshot?monitor={bad}")
+            self.assertEqual(status, 400, bad)
+            self.assertFalse(data["ok"])
+
+    def test_unknown_api_route(self):
+        status, _ = self.s.get_json("/api/whatever")
+        self.assertEqual(status, 404)
+
+    def test_traversal_rejected(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.s.port, timeout=10)
+        connection.request("GET", "/../server.py")
+        response = connection.getresponse()
+        response.read()
+        connection.close()
+        self.assertEqual(response.status, 404)
+
+    def test_rate_limit(self):
+        self.s.srv.cfg["requests_per_minute"] = 3
+        codes = []
+        for _ in range(6):
+            status, _ = self.s.get_json("/api/health")
+            codes.append(status)
+        self.assertIn(429, codes)
+        self.assertIn(200, codes)
+
+    def test_pointer_limit_separate(self):
+        """Pointer actions do not consume the general quota (the touch pad sends many)."""
+        self.s.srv.cfg["requests_per_minute"] = 2
+        for _ in range(5):
+            status, _ = self.s.action("move_mouse", dx=1, dy=1)
+            self.assertEqual(status, 200)
+        codes = [self.s.get_json("/api/health")[0] for _ in range(4)]
+        self.assertEqual(codes[:2], [200, 200])
+        self.assertEqual(codes[2:], [429, 429])
+
+
+class TestValidation(unittest.TestCase):
+    """No server: targeted validation checks."""
+
+    def test_url_allowed(self):
+        self.assertTrue(server._url_allowed("https://example.com/a", []))
+        self.assertFalse(server._url_allowed("file:///C:/x", []))
+        self.assertFalse(server._url_allowed("https://example.com", ["*.google.com"]))
+        self.assertTrue(server._url_allowed("https://a.google.com", ["*.google.com"]))
+        self.assertTrue(server._url_allowed("https://google.com", ["*.google.com"]))
+
+    def test_int_clamped(self):
+        self.assertEqual(server._int_clamped("50", 1, 300, 20), 50)
+        self.assertEqual(server._int_clamped("9999", 1, 300, 20), 300)
+        self.assertEqual(server._int_clamped("garbage", 1, 300, 20), 20)
+        self.assertEqual(server._int_clamped(None, 1, 300, 20), 20)
+
+
+class TestQr(unittest.TestCase):
+    """Built-in QR generator (qr.py), no external dependencies."""
+
+    @staticmethod
+    def matrix_from_svg(svg: str, scale: int = 8, border: int = 4) -> list[list[bool]]:
+        import re
+
+        if not svg.startswith('<?xml version="1.0"'):
+            raise AssertionError("the SVG does not start with the XML declaration")
+        side = int(re.search(r'width="(\d+)"', svg).group(1))
+        n = side // scale - 2 * border
+        grid = [[False] * n for _ in range(n)]
+        for found in re.finditer(r"M(\d+) (\d+)h(\d+)v(\d+)h-(\d+)z", svg):
+            x, y, width = (int(found.group(i)) for i in (1, 2, 3))
+            row = y // scale - border
+            first = x // scale - border
+            for column in range(first, first + width // scale):
+                grid[row][column] = True
+        return grid
+
+    def test_total_codewords_match(self):
+        for version in range(1, 11):
+            for level in "LMQH":
+                blocks = qr.BLOCKS[version][level]
+                total = sum(number * data for number, data in blocks[1]) + (
+                    sum(number for number, _ in blocks[1]) * blocks[0])
+                self.assertEqual(total, qr.TOTAL_CODEWORDS[version],
+                                 f"version {version} level {level}")
+
+    def test_known_capacities(self):
+        self.assertEqual(qr.byte_capacity("M", 1), 14)
+        self.assertEqual(qr.byte_capacity("L", 1), 17)
+        self.assertEqual(qr.byte_capacity("M", 4), 62)
+        self.assertEqual(qr.byte_capacity("M"), 213)
+
+    def test_format_bits(self):
+        # Level M (00) and mask 0 per the spec: 101010000010010
+        expected = [int(b) for b in "101010000010010"]
+        self.assertEqual(qr._format_info("M", 0), expected)
+        self.assertEqual(qr._format_info("L", 0), [int(b) for b in "111011111000100"])
+
+    def test_matrix_sizes(self):
+        self.assertEqual(len(qr.matrix("hello")), 21)
+        self.assertEqual(len(qr.matrix(b"x" * 61, "M")), 33)
+        self.assertEqual(len(qr.matrix(b"x" * 200, "M")), 57)
+        with self.assertRaises(qr.QRError):
+            qr.matrix(b"x" * 500, "H")
+
+    def test_ascii_and_svg_match(self):
+        text = "http://192.168.1.100:8765/?t=abc123"
+        m = qr.matrix(text)
+        n = len(m)
+        drawing = qr.ascii(text, border=1)
+        lines = drawing.splitlines()
+        self.assertEqual(len(lines), n + 2)
+        self.assertTrue(all(len(line) == (n + 2) * 2 for line in lines))
+        self.assertEqual(self.matrix_from_svg(qr.svg(text, scale=8, border=4)), m)
+
+    def test_non_ascii_text(self):
+        # 6 characters, 18 UTF-8 bytes: version 2.
+        self.assertEqual(len(qr.matrix("æ—¥æœ¬èªžãƒ†ã‚¹ãƒˆ")), 25)
+
+
+class TestQrHttp(unittest.TestCase):
+    PUBLIC_URL = "http://192.168.1.50:8765/?t=ABC"
+
+    def setUp(self):
+        self.s = RunningServer(public_url=self.PUBLIC_URL)
+
+    def tearDown(self):
+        self.s.stop()
+
+    def test_qr_requires_token(self):
+        status, data = self.s.get_json("/api/qr", token=None)
+        self.assertEqual(status, 401)
+
+    def test_qr_svg_correct(self):
+        status, content, mime = self.s.request("GET", "/api/qr")
+        self.assertEqual(status, 200)
+        self.assertTrue(mime.startswith("image/svg+xml"))
+        svg = content.decode("utf-8")
+        self.assertIn("<svg", svg)
+        self.assertEqual(TestQr.matrix_from_svg(svg), qr.matrix(self.PUBLIC_URL))
+
+    def test_qr_token_via_query(self):
+        status, content, _ = self.s.request("GET", f"/api/qr?t={TOKEN}", token=None)
+        self.assertEqual(status, 200)
+        self.assertIn(b"<svg", content)
+
+    def test_access_url_uses_local_ip(self):
+        cfg = base_config()
+        cfg["public_url"] = ""
+        url = server.access_url(cfg, 1234)
+        self.assertTrue(url.startswith("http://"))
+        self.assertTrue(url.endswith(f":1234/?t={TOKEN}"))
+
+
+class TestStream(unittest.TestCase):
+    """/api/stream endpoint and v1.3 actions (screen mirror)."""
+
+    def setUp(self):
+        self.s = RunningServer()
+
+    def tearDown(self):
+        self.s.stop()
+
+    def test_stream_requires_token(self):
+        status, data = self.s.get_json("/api/stream", token=None)
+        self.assertEqual(status, 401)
+
+    def test_stream_returns_image(self):
+        status, content, mime = self.s.request("GET", f"/api/stream?t={TOKEN}")
+        self.assertEqual(status, 200)
+        self.assertIn(mime, ("image/jpeg", "image/png"))
+        self.assertGreater(len(content), 0)
+
+    def test_stream_headers(self):
+        connection = http.client.HTTPConnection("127.0.0.1", self.s.port, timeout=10)
+        connection.request("GET", f"/api/stream?t={TOKEN}")
+        response = connection.getresponse()
+        response.read()
+        connection.close()
+        self.assertEqual(response.status, 200)
+        self.assertIn("x", response.getheader("X-Frame", ""))
+        self.assertTrue(response.getheader("X-Monitors", "").isdigit())
+        self.assertTrue(response.getheader("X-Capture-Time", "").isdigit())
+
+    def test_stream_invalid_format(self):
+        status, _ = self.s.get_json("/api/stream?format=bmp")
+        self.assertEqual(status, 400)
+
+    def test_stream_width_and_quality_clamped(self):
+        for query in ("width=10", "width=99999", "quality=1", "quality=999", "width=abc"):
+            status, content, mime = self.s.request("GET", f"/api/stream?t={TOKEN}&{query}")
+            self.assertEqual(status, 200, query)
+            self.assertIn(mime, ("image/jpeg", "image/png"))
+
+    def test_stream_invalid_monitor(self):
+        status, _ = self.s.get_json("/api/stream?monitor=99")
+        self.assertEqual(status, 400)
+
+    def test_stream_png_format(self):
+        status, content, mime = self.s.request("GET", f"/api/stream?t={TOKEN}&format=png")
+        self.assertEqual(status, 200)
+        self.assertEqual(mime, "image/png")
+        self.assertTrue(content.startswith(b"\x89PNG"))
+
+    def test_v1_3_actions_announced(self):
+        _, data = self.s.get_json("/api/status")
+        for action in ("move_mouse_at", "click_at", "mouse_down_at",
+                       "mouse_up_at", "key"):
+            self.assertIn(action, data["actions"])
+        self.assertEqual(data["version"], server.VERSION)
+
+    def test_key_valid_and_unknown(self):
+        status, data = self.s.action("key", key="enter")
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+        status, _ = self.s.action("key", key="control")
+        self.assertEqual(status, 400)
+
+    def test_absolute_actions(self):
+        available = len(server.monitor_regions())
+        if available == 0:
+            self.skipTest("no monitors")
+        for action in ("move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at"):
+            status, data = self.s.action(action, monitor=1, nx=0.5, ny=0.5)
+            self.assertEqual(status, 200, action)
+            self.assertIn("dry-run", data["message"])
+
+    def test_absolute_action_validation(self):
+        available = len(server.monitor_regions())
+        if available == 0:
+            self.skipTest("no monitors")
+        status, _ = self.s.action("click_at", monitor=99, nx=0.5, ny=0.5)
+        self.assertEqual(status, 400)
+        status, _ = self.s.action("click_at", monitor=1, nx=1.5, ny=0.5)
+        self.assertEqual(status, 400)
+        status, _ = self.s.action("click_at", monitor=1, nx=0.5, ny=0.5, button="middle")
+        self.assertEqual(status, 400)
+        status, _ = self.s.action("click_at", monitor=1)
+        self.assertEqual(status, 400)
+
+    def test_stream_own_limit(self):
+        s = RunningServer(stream_requests_per_minute=3)
+        try:
+            for _ in range(3):
+                status, _, _ = s.request("GET", "/api/stream")
+                self.assertEqual(status, 200)
+            status, _, _ = s.request("GET", "/api/stream")
+            self.assertEqual(status, 429)
+            status, _ = s.get_json("/api/status")
+            self.assertEqual(status, 200)
+        finally:
+            s.stop()
+
+    def test_png_channels_correct(self):
+        # Regression: the built-in PNG must swap R/B (BGRA -> RGBA).
+        import zlib
+
+        data = bytes([10, 20, 30, 0]) * 4  # BGRA pixel: B=10, G=20, R=30
+        png = server._png_from_bgra(data, 2, 2)
+        self.assertTrue(png.startswith(b"\x89PNG"))
+        start = png.index(b"IDAT")
+        length = int.from_bytes(png[start - 4:start], "big")
+        raw = zlib.decompress(png[start + 4:start + 4 + length])
+        self.assertEqual(raw[1:9], bytes([30, 20, 10, 255] * 2))
+
+
+class TestStreamImage(unittest.TestCase):
+    """Frame-encoder checks without starting a server."""
+
+    def test_stream_frame_can_see_screen(self):
+        # Dry-run mode only simulates actions; reading the screen stays real
+        # (so the mirror can be verified without clicking on the machine).
+        if not server.monitor_regions():
+            self.skipTest("no monitors")
+        body, mime, width, height, ms = server.stream_frame(1, 1280, 70, "auto")
+        self.assertIn(mime, ("image/jpeg", "image/png"))
+        self.assertTrue(body.startswith(b"\xff\xd8") or body.startswith(b"\x89PNG"))
+        self.assertGreater(width, 1)
+        self.assertGreater(height, 1)
+        self.assertLessEqual(width, 1280)
+        self.assertGreaterEqual(ms, 0)
+
+    def test_jpeg_format_without_pillow_fails(self):
+        previous = os.environ.pop("MANDO_DRY_RUN", None)
+        try:
+            if server._PIL_IMAGE is not None:
+                # With Pillow available, the real JPEG frame must work.
+                if not server.monitor_regions():
+                    self.skipTest("no monitors")
+                body, mime, width, height, _ = server.stream_frame(1, 640, 60, "jpeg")
+                self.assertEqual(mime, "image/jpeg")
+                self.assertTrue(body.startswith(b"\xff\xd8"))
+                self.assertGreater(width, 0)
+            else:
+                with self.assertRaises(server.ActionError):
+                    server.stream_frame(1, 640, 60, "jpeg")
+        finally:
+            if previous is not None:
+                os.environ["MANDO_DRY_RUN"] = previous
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
