@@ -60,19 +60,33 @@ $setup = Get-ChildItem "dist\PhonemoteSetup-*.exe" | Sort-Object LastWriteTime |
     Select-Object -Last 1
 
 # Optional code signing: set SIGNING_PFX (path to a .pfx) and SIGNING_PFX_PASSWORD
-# before running this script to sign both binaries locally.
+# before running this script to sign both binaries locally. signtool.exe (Windows
+# SDK) is used when available; otherwise the .NET signing API does the same job.
 if ($env:SIGNING_PFX -and $env:SIGNING_PFX_PASSWORD) {
     Write-Host "==> Signing the binaries" -ForegroundColor Cyan
+    $files = @($exe.FullName, $setup.FullName)
     $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
-    if (-not $signtool) {
-        throw "signtool.exe not found (install the Windows SDK) or unset SIGNING_PFX."
+    if ($signtool) {
+        foreach ($file in $files) {
+            & $signtool.Source sign /f $env:SIGNING_PFX /p $env:SIGNING_PFX_PASSWORD `
+                /fd sha256 /tr http://timestamp.digicert.com /td sha256 $file
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed on $file" }
+        }
+    } else {
+        Write-Host "  signtool.exe not found; using the .NET signing API." -ForegroundColor Yellow
+        try {
+            $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2(
+                $env:SIGNING_PFX, $env:SIGNING_PFX_PASSWORD)
+        } catch {
+            throw "Could not open $($env:SIGNING_PFX): $_"
+        }
+        foreach ($file in $files) {
+            Set-AuthenticodeSignature -FilePath $file -Certificate $cert `
+                -TimestampServer "http://timestamp.digicert.com" -HashAlgorithm SHA256 `
+                -ErrorAction Stop | Out-Null
+        }
     }
-    foreach ($file in @($exe.FullName, $setup.FullName)) {
-        & $signtool.Source sign /f $env:SIGNING_PFX /p $env:SIGNING_PFX_PASSWORD `
-            /fd sha256 /tr http://timestamp.digicert.com /td sha256 $file
-        if ($LASTEXITCODE -ne 0) { throw "signtool failed on $file" }
-    }
-    foreach ($file in @($exe.FullName, $setup.FullName)) {
+    foreach ($file in $files) {
         $status = (Get-AuthenticodeSignature $file).Status
         Write-Host ("  {0} -> {1}" -f (Split-Path $file -Leaf), $status)
         if ($status -ne "Valid") { throw "invalid signature on $file" }
@@ -80,6 +94,3 @@ if ($env:SIGNING_PFX -and $env:SIGNING_PFX_PASSWORD) {
 }
 
 Write-Host ""
-Write-Host "Done:" -ForegroundColor Green
-Write-Host ("  {0}  ({1:N1} MB)" -f $exe.FullName, ($exe.Length / 1MB))
-Write-Host ("  {0}  ({1:N1} MB)" -f $setup.FullName, ($setup.Length / 1MB))
