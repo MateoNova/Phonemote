@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.14](https://img.shields.io/badge/API-v1.14-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.15](https://img.shields.io/badge/API-v1.15-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -15,8 +15,9 @@ interface for your phone: shut down, restart, sleep, control media playback, ope
 the mouse with a laptop-style touchpad, click with emoji buttons and drag the scroll bar for smooth,
 continuous scrolling (like dragging the browser scrollbar), and **see the PC screen live**
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
-Everything stays on your local network (or goes through a private tunnel). This documentation covers
-API version **1.14**.
+The installed app also opens a small desktop window with the phone link and the QR code; closing that
+window keeps Phonemote running in the background. Everything stays on your local network (or goes
+through a private tunnel). This documentation covers API version **1.15**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -27,6 +28,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Install and update](#install-and-update)
+- [The window](#the-window)
 - [Using the web app](#using-the-web-app)
 - [Your phone as a remote](#your-phone-as-a-remote)
 - [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone)
@@ -50,7 +52,8 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
-| **Access** | Token authentication, QR code in the console and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
+| **Access** | Token authentication, a QR code in the desktop window (installed app) or in the console, and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
+| **Desktop window** | The installed app opens a small window with the phone link and the QR code. Closing it keeps Phonemote running in the background; opening the app again from the Start menu brings it back. |
 | **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
 
 **What it doesn't do:**
@@ -71,6 +74,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
 | Screen | Image |
 |---|---|
+| Desktop window with the QR code | ![Desktop window with the QR code](screenshots/gui.png) |
 | Power tab | ![Power tab](screenshots/phone-power.png) |
 | Remote tab (touchpad, interactive cursor map, mouse buttons and vertical scroll bar) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
@@ -93,21 +97,25 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
 ## Quick start
 
-1. **Start the server.** The easiest way is to double-click [`start.bat`](start.bat): it reads `port`
-   and `token` from `config.json`, opens a console with the log and prints the **phone link** and an
-   **ASCII QR code**. It does not open a browser: the console output is all you need. Or start it by
-   hand in a console:
+1. **Start Phonemote.**
 
-   ```powershell
-   cd C:\Users\YOUR_USER\phonemote
-   py -3.12 server.py
-   ```
+   - **Installed app** (the portable `.exe`, or the Start menu shortcut the installer adds): start it.
+     A small window opens with the phone link and the QR code (see [The window](#the-window)); closing
+     that window only hides it, Phonemote keeps running.
+   - **From source**: double-click [`start.bat`](start.bat). It reads `port` and `token` from
+     `config.json`, opens a console with the log and prints the **phone link** and an **ASCII QR
+     code** (no browser opens). Or start it by hand:
+
+     ```powershell
+     cd C:\Users\YOUR_USER\phonemote
+     py -3.12 server.py
+     ```
 
    On first run a `config.json` is created with a random token.
 
-2. **Scan the QR code.** The console prints the **phone URL** (`http://IP:8765/?t=TOKEN`) and an
-   **ASCII QR code**. Point your phone camera at it and the app opens directly. The phone must be on
-   the same Wi-Fi as the PC.
+2. **Scan the QR code.** The installed app draws it in the window; from source the console prints the
+   **phone URL** (`http://IP:8765/?t=TOKEN`) and an **ASCII QR code**. Point your phone camera at it
+   and the app opens directly. The phone must be on the same Wi-Fi as the PC.
 
 3. **Or use the PC card.** Open `http://127.0.0.1:8765/?t=TOKEN` in the PC browser: a
    **"Connect from your phone"** card appears at the top with the same QR code and a **Copy link**
@@ -122,9 +130,10 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
    ```
 
 5. **Automatic startup.** The scheduled task (see [Automatic startup](#automatic-startup-optional))
-   runs `start.bat` with `--no-pause` in a hidden window, so nothing opens on screen. On first run,
-   when `config.json` does not exist yet, the `.bat` has no token yet: start it by hand once and scan
-   the console QR code.
+   starts Phonemote at sign-in with no console and no window. From source it runs `start.bat` hidden;
+   the installed app starts in the background, with the window hidden — open it from the Start menu
+   when you need the link or the QR code. On first run from source, when `config.json` does not exist
+   yet, the `.bat` has no token yet: start it by hand once and scan the console QR code.
 
 If the PC changes IP, the link changes. Pin the IP with a DHCP reservation on the router (see
 [Troubleshooting](#troubleshooting)). If you use a tunnel, the QR link is configured with
@@ -156,12 +165,12 @@ need no `pip install`.
 | Way to run | What you get |
 |---|---|
 | **From source** | Download or clone the repository and start `py -3.12 server.py`. This is the reference build and the one documented everywhere in this file. |
-| **Portable build** | `phonemote.exe` from the [Releases page](https://github.com/MateoNova/Phonemote/releases): double-click it, Python is not needed. |
-| **Installer** | A setup `.exe` release asset that installs Phonemote for the current user (no administrator) and adds a Start menu entry. |
+| **Portable build** | `phonemote.exe` from the [Releases page](https://github.com/MateoNova/Phonemote/releases): double-click it, the window opens with the QR code, and Python is not needed. |
+| **Installer** | A setup `.exe` release asset that installs Phonemote for the current user (no administrator), adds a Start menu entry and opens the window when it finishes. |
 
 Every release is built automatically from a version tag, so the assets always match the source at that
-tag. The source tree remains the reference: if a build looks stale, compare its version (the console
-prints `Phonemote vX.Y`) with the tag.
+tag. The source tree remains the reference: if a build looks stale, compare its version (the window
+title shows `Phonemote vX.Y`; a console run prints it) with the tag.
 
 ### Update check
 
@@ -178,12 +187,12 @@ Phonemote notices new releases in seconds, without polling and without an accoun
 
 What you see:
 
-- The console prints `Update available: vX.Y (you have v1.14) -> <release url>` when a check finds a
-  newer release.
+- A console run (from source or started with `--console`) prints
+  `Update available: vX.Y (you have v1.15) -> <release url>` when a check finds a newer release.
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.14).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.15).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
@@ -199,8 +208,9 @@ match the `NOTIFY_TOPIC` repository variable the workflow publishes to). To foll
 
 - **From source**: download the new version (or `git pull`), stop the server and start it again.
   `config.json`, your token and `mando.log` stay untouched.
-- **Portable build**: close Phonemote, download `phonemote.exe` from the release page and replace the
-  old file. Your `config.json` is separate from the download; keep using the same one.
+- **Portable build**: quit Phonemote with **Quit Phonemote** in the window (closing the window only
+  hides it), download `phonemote.exe` from the release page and replace the old file. Your
+  `config.json` is separate from the download; keep using the same one.
 - **Installer**: run the new setup `.exe`; it installs over the previous version and keeps your
   configuration and token.
 
@@ -211,6 +221,38 @@ your PC** (SmartScreen): choose **More info > Run anyway**. That warning is expe
 has a code-signing certificate (see [docs/SIGNING.md](docs/SIGNING.md) if you want to sign your own build). Only download builds from the official Releases page
 (`github.com/MateoNova/Phonemote/releases`); the full process, including what to do if a download
 fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
+
+## The window
+
+The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.15**:
+
+- A status dot and **Phonemote is running** with the version, and ``<machine> · N monitor(s)`` below it.
+- The phone link in a read-only field, with **Copy link** and **Open in browser**.
+- The QR code of that link, with **Scan this code with your phone, or copy the link.** and **Both must
+  be on the same Wi-Fi network.**
+- **Hide window** and **Quit Phonemote** at the bottom.
+
+**Closing the window (X) does not stop Phonemote**: it hides the window and the server keeps running
+in the background. To see it again, open **Phonemote** from the Start menu (or the desktop shortcut):
+the running instance shows the same window instead of starting a second copy. **Quit Phonemote** stops
+the server.
+
+At sign-in the app starts in the background, with the window hidden; open it from the Start menu when
+you need the link or the QR code.
+
+**Computer name.** The window and the phone header show the Windows computer name. Set
+`"machine_name": "..."` in `config.json` to override it with something shorter (for example
+`"Living room PC"`).
+
+**Console instead of the window.** The installed app can print the classic console output instead:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Phonemote\phonemote.exe" --console
+```
+
+`--console` prints the link and the ASCII QR code in the terminal (start it from a terminal so the
+console stays open); `--background` starts with the window hidden, and `--gui` forces the window. From
+source the console is the default: `py -3.12 server.py` prints the link and the QR code.
 
 ## Using the web app
 
@@ -355,7 +397,7 @@ changes restart the live stream.
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.14 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab. |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.15 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab. |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -383,6 +425,7 @@ It is created on first run. Main fields:
 | `stream_quality` | `70` | Default Mirror JPEG quality (30..95). Optional: 70 if missing. |
 | `stream_requests_per_minute` | `3600` | Mirror frames per IP per minute (`/api/stream`). Optional: 3600 if missing. |
 | `public_url` | empty | URL encoded in the QR code and the card link when you use a tunnel, e.g. `https://my-pc.tailnet.ts.net/?t=TOKEN`. Empty = `http://LAN_IP:PORT/?t=TOKEN`. |
+| `machine_name` | empty | Computer name shown in the phone UI and the desktop window. Empty = the Windows computer name. |
 | `apps` | list | Apps that can be opened, with `id`, `name`, `path` and `args`. |
 | `allowed_domains` | list | Domains that `open_url` may open; empty = any http/https. |
 | `check_updates` | `true` | Check the latest GitHub release at startup and let the UI use `GET /api/update`. `false` disables the check. |
@@ -423,8 +466,9 @@ Changing `token` invalidates the saved token on phones: open the `?t=...` link a
 
 ## Automatic startup (optional)
 
-A **user** scheduled task, no administrator required. It runs `start.bat` at logon with a hidden
-window, 3 retries if the server crashes, and replaces a previous installation.
+A **user** scheduled task, no administrator required. It starts Phonemote at logon in the background
+(no console and no window appear), 3 retries if the server crashes, and replaces a previous
+installation.
 
 ```powershell
 cd C:\Users\YOUR_USER\phonemote
@@ -445,10 +489,12 @@ powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -StartNow
 
 Checks: `Get-ScheduledTask -TaskName Phonemote`; history in Event Viewer → Applications and Services
 Logs → Microsoft → Windows → TaskScheduler. The server starts when the user logs on; if the PC
-reboots and nobody logs in, it does not start. The task uses `--no-pause` and runs the server in a
-hidden window, so no console or browser opens.
+reboots and nobody logs in, it does not start. From source the task runs `start.bat` with `--no-pause`
+in a hidden window; in the installed app the sign-in task starts Phonemote with `--background`, so the
+window stays hidden. Open **Phonemote** from the Start menu whenever you need the window.
 
-You can also double-click [`start.bat`](start.bat) and use the console QR code it prints; no browser
+If you installed the app, closing its window keeps it running and the Start menu entry shows it again.
+From source, double-click [`start.bat`](start.bat) and use the console QR code it prints; no browser
 is opened.
 
 ## Troubleshooting
@@ -487,6 +533,22 @@ link.
 
 **I use a tunnel and the QR code points at the local IP.** Set `public_url` in `config.json` to the
 full public URL (including `?t=TOKEN`) and restart the server.
+
+**I closed the window and the phone still works.** That is expected: closing the window (X) hides it,
+and Phonemote keeps running in the background. Open **Phonemote** from the Start menu to show the
+window again.
+
+**The window does not come back.** If an old console instance (from source or started with
+`--console`) is still running on port 8765, it has no window to show: stop that console and open
+Phonemote again. Launching the app while it is running should re-open the existing window, not start
+a second copy.
+
+**I want the console back.** Start the installed app with `--console` (see [The window](#the-window)):
+it prints the phone link and the ASCII QR code. From source the console is already the default.
+
+**Did I start a second copy?** You should not: launching Phonemote again shows the existing window. If
+two servers really run, they are probably on different ports; check
+`Get-NetTCPConnection -LocalPort 8765` and stop the old one.
 
 **The phone does not connect.**
 
@@ -532,12 +594,13 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.14"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.14`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.15"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.15`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.14","latest":"1.14.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.15","latest":"1.15.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `POST /api/gui/show` | Brings the running window back to the screen; this is how the app re-opens itself when you launch it again. No token, but only accepted from this machine (403 from the network) and 409 when the instance runs in console mode and has no window. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. |
 
 Screenshots are cached for 1 second at most; stream frames are not cached (`no-store`). Neither
@@ -618,14 +681,17 @@ phonemote/
   server.py            HTTP backend + API
   qr.py                QR generator (pure Python, no dependencies)
   updates.py           GitHub Releases update check + ntfy push notifications (stdlib urllib)
+  gui.py               small desktop window with the phone link and QR code (stdlib tkinter)
   config.example.json  template with every field (placeholder token, no real secrets)
   config.json          your settings and token (git-ignored, created on first run)
   static/              web UI (index.html, app.css, app.js, manifest, icon)
   tests/test_server.py tests
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
+  build_windows.ps1    builds phonemote.exe and the installer locally
+  installer.iss        Inno Setup script for the installer
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.14
+  CONTRACT.md          API contract v1.15
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md

@@ -21,7 +21,10 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   the background. Launching the app again from the Start menu shows the existing
   window instead of starting a second copy: the running instance answers a local
   `POST /api/gui/show` (Windows allows a second bind on the same port, so the app
-  probes `GET /api/health` before listening).
+  probes `GET /api/health` before listening). The packaged build has no console
+  window of its own: `--console` attaches to the terminal it is started from and
+  prints the link and the ASCII QR code there; without a terminal the startup
+  messages are appended to `phonemote.log` next to the executable.
 - Update notifications (only when `check_updates` is true, the default):
   the server keeps ONE long-lived subscription open to a public ntfy-compatible
   broker (`notify_server`, default `https://ntfy.sh`; `notify_topic`, default
@@ -89,7 +92,9 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 }
 ```
 
-Unknown fields → `null` (never an exception). `windows` holds at most 12 non-empty
+Unknown fields → `null` (never an exception). `machine` is the Windows computer
+name unless the optional `machine_name` configuration key overrides it (the
+desktop window uses the same value). `windows` holds at most 12 non-empty
 unique titles. `monitors` is always a list sorted by `index` (1..n); with no monitor information (non-Windows or an enumeration error) it is `[]`. `cursor` is the mouse position in virtual-desktop pixels (the phone uses it to draw its cursor map); in dry-run mode the server keeps a virtual cursor and updates it from `move_mouse`/`move_mouse_at`/`click_at`/`mouse_down_at`/`mouse_up_at`. `shutdown_pending` reflects a pending `shutdown /a`: the server keeps its own
 pending state when it launches a shutdown. `update_available` is true when the
 last update check found a newer release than the running server; it is false until
@@ -234,7 +239,7 @@ piles up.
 - No token required, but only accepted from this machine (loopback address);
   otherwise 403 `{"ok": false, "error": "local requests only", "code": 403}`.
 - When the running instance was started in console mode (no window):
-  409 `{"ok": false, "error": "this instance has no window", "code": 409}`.
+  409 `{"ok": false, "error": "this instance has no window (started in console mode)", "code": 409}`.
 - Response: `{"ok": true}`.
 
 ## Project files

@@ -16,12 +16,12 @@ what to do when something goes wrong.
    followed (`MateoNova/Phonemote` by default).
 2. **Publishing**: the release workflow (`.github/workflows/release.yml`) runs on every `v*` tag,
    publishes the GitHub release, and then posts one short message to the topic: the version tag, for
-   example `v1.14`. Two repository variables control that step: `NOTIFY_TOPIC` (topic name, default
+   example `v1.15`. Two repository variables control that step: `NOTIFY_TOPIC` (topic name, default
    `phonemote-releases`) and `NOTIFY_PUSH` (set it to `false` to skip the publish step entirely).
 3. **Subscription**: every running install keeps exactly one long-lived HTTPS subscription open to
-   `https://ntfy.sh/phonemote-releases/sse`. The console prints
-   `Update alerts: subscribed to ...` when it starts. If the connection drops, the app reconnects
-   forever with a backoff capped at 5 minutes; it does not poll.
+   `https://ntfy.sh/phonemote-releases/sse`. A console run (from source or started with `--console`)
+   prints `Update alerts: subscribed to ...` when it starts. If the connection drops, the app
+   reconnects forever with a backoff capped at 5 minutes; it does not poll.
 4. **On a message**: the tag in the push is only a hint. The server re-reads the public release feed
    `https://github.com/MateoNova/Phonemote/releases.atom` (feeds have no API rate limit), confirms the
    tag, updates `update_available` and the web app shows the banner within seconds.
@@ -47,15 +47,16 @@ release URL, date) lives in memory and disappears when the server stops; nothing
 - **Banner**: a slim **Update available: vX.Y** strip under the header on every tab, with a
   **Download** link and a × button. Dismissing it stores that version in `localStorage`
   (`mando_update_dismissed`); the same version will not appear again, but a newer one will.
-- **Settings > Updates**: `Phonemote v1.14 on YOUR-PC`, a **Check for updates** button with a
+- **Settings > Updates**: `Phonemote v1.15 on YOUR-PC`, a **Check for updates** button with a
   **Checking…** state, and the result:
-  - `You're up to date (v1.14).`
-  - `Update available: v1.14.0` with **Download** and "Download and replace your copy to update."
+  - `You're up to date (v1.15).`
+  - `Update available: v1.15.0` with **Download** and "Download and replace your copy to update."
   - `Could not check for updates right now.` (the button becomes **Try again**)
   - `Update checks are turned off on the PC.` when `check_updates` is false
   - `Last checked 21:04` when the server has checked at least once.
-- **Console**: at startup, `Update available: vX.Y (you have v1.14) -> <release url>` when a newer
-  release is known, and the subscription line mentioned above.
+- **Console**: a console run (from source or started with `--console`) prints, at startup,
+  `Update available: vX.Y (you have v1.15) -> <release url>` when a newer release is known, and the
+  subscription line mentioned above. The desktop window does not show these lines.
 
 A 401, a 404 (older server) or being offline makes the app stay quiet and never breaks the page.
 
@@ -73,9 +74,9 @@ Your `config.json`, token and `mando.log` are not part of any update and stay as
 ### Portable build (`phonemote.exe`)
 
 1. Download `phonemote.exe` from the release page (the **Download** link goes there).
-2. Close Phonemote (the console window that runs it).
+2. Quit Phonemote with **Quit Phonemote** in its window (closing the window only hides it).
 3. Replace the old `phonemote.exe` with the new one; keep your `config.json` next to it.
-4. Start it again. The console prints the new `Phonemote vX.Y` line.
+4. Start it again. The window title shows the new `Phonemote vX.Y` (a `--console` run prints it).
 
 If autostart points to the exe, the scheduled task keeps working as long as the file keeps the same
 path. If you move it, re-run `install-task.ps1` from the new folder.
@@ -83,7 +84,7 @@ path. If you move it, re-run `install-task.ps1` from the new folder.
 ### Installer (`PhonemoteSetup-x.y.z.exe`)
 
 1. Download the setup from the release page.
-2. Close Phonemote before running it.
+2. Quit Phonemote with **Quit Phonemote** in its window (closing the window only hides it).
 3. Run the setup and follow the wizard: it installs over the previous version and keeps your
    configuration and token.
 4. Open Phonemote from the Start menu.
@@ -127,7 +128,7 @@ files is enough. After a large version jump, run the task once manually to confi
   `{"event": "message", "message": "vX.Y"}`. If you publish your own releases, set the same topic in
   the `NOTIFY_TOPIC` repository variable.
 - **Follow a fork**: set `"update_repo": "your-name/your-repo"`. The repository must be public and
-  publish GitHub Releases with numeric tags like `v1.14.0`.
+  publish GitHub Releases with numeric tags like `v1.15.0`.
 - **Offline mirror or tests**: `MANDO_UPDATE_URL` overrides the REST API URL and
   `MANDO_UPDATE_FEED_URL` overrides the release feed URL for that run. The feed must return Atom XML
   with versioned entry titles. These are meant for testing, not for normal use.

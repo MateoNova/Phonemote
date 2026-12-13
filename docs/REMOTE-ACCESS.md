@@ -353,8 +353,9 @@ where you are:
   "public_url": "https://my-pc.tailxxxx.ts.net/?t=TOKEN"
   ```
 
-  From then on, the console QR code and the card "Connect from your phone" point at that URL. You can
-  also set it for a single run with the `MANDO_PUBLIC_URL` environment variable.
+  From then on, the QR code (in the desktop window of the installed app, or in the console when you
+  run from source) and the card "Connect from your phone" point at that URL. You can also set it for a
+  single run with the `MANDO_PUBLIC_URL` environment variable.
 
 The QR card only appears on the PC: the UI shows it only when opened from the PC itself (`localhost` or
 `127.0.0.1`); it is not shown on the phone, because you are already in. If you cannot scan it, copy the
