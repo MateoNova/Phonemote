@@ -584,7 +584,7 @@ code {
   overflow-wrap: anywhere;
 }
 
-/* ---------- Remote: TV-remote body with joystick and emoji buttons ---------- */
+/* ---------- Remote: precision touchpad, cursor map and emoji buttons ---------- */
 
 .remote-body {
   max-width: 420px;
@@ -598,61 +598,130 @@ code {
   box-shadow: 0 16px 32px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
-.joystick-hint {
-  margin: 0;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--text-soft);
+/* Laptop-style touchpad: the finger moves the cursor relatively. */
+.trackpad-wrap {
+  display: flex;
 }
 
-.joystick {
+.trackpad {
   position: relative;
-  justify-self: center;
-  width: min(260px, 72vw, 46vh);
-  aspect-ratio: 1 / 1;
-  margin: 2px auto 4px;
+  flex: 1 1 auto;
+  min-height: 220px;
+  max-height: 46vh;
   border: 1px solid var(--border-strong);
-  border-radius: 50%;
+  border-radius: 18px;
   background:
-    radial-gradient(circle at 50% 45%, rgba(76, 194, 255, 0.12), transparent 65%),
+    radial-gradient(circle at 50% 50%, rgba(76, 194, 255, 0.07), transparent 62%),
     var(--surface);
-  box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.02);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
   touch-action: none;
+  overscroll-behavior: contain;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
 
-.joystick.held {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(76, 194, 255, 0.18), 0 0 26px rgba(76, 194, 255, 0.25);
-}
-
-.joystick-knob {
+/* Faint crosshair in the middle so the pad reads as a pointing surface. */
+.trackpad::before,
+.trackpad::after {
+  content: '';
   position: absolute;
   top: 50%;
   left: 50%;
-  display: grid;
-  place-items: center;
-  width: 44%;
-  aspect-ratio: 1 / 1;
-  border: 1px solid var(--border-strong);
-  border-radius: 50%;
-  background: var(--surface-2);
-  color: var(--accent);
+  width: 18px;
+  height: 1px;
+  background: var(--border-strong);
   transform: translate(-50%, -50%);
-  transition: box-shadow 0.12s ease;
   pointer-events: none;
 }
 
-.joystick-knob .icon {
-  width: 38%;
-  height: 38%;
+.trackpad::after {
+  width: 1px;
+  height: 18px;
 }
 
-.joystick.held .joystick-knob,
-.joystick.moving .joystick-knob {
-  box-shadow: 0 0 18px rgba(76, 194, 255, 0.35);
+.trackpad.held {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(76, 194, 255, 0.16), 0 0 22px rgba(76, 194, 255, 0.18);
+}
+
+.trackpad.dragging {
+  border-color: var(--accent);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(76, 194, 255, 0.14), transparent 62%),
+    var(--surface);
+}
+
+.trackpad-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chip:active {
+  border-color: var(--accent);
+  background: rgba(76, 194, 255, 0.12);
+}
+
+.chip.on {
+  border-color: var(--accent);
+  background: rgba(76, 194, 255, 0.16);
+  color: var(--accent);
+}
+
+.trackpad-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-soft);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+/* Thin map of the virtual desktop with the cursor position. */
+.cursor-map {
+  position: relative;
+  height: 40px;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background:
+    linear-gradient(90deg, transparent 50%, rgba(255, 255, 255, 0.04) 50%),
+    var(--surface);
+  overflow: hidden;
+}
+
+.cursor-map[hidden] {
+  display: none;
+}
+
+.cursor-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(76, 194, 255, 0.65);
+  transform: translate(-50%, -50%);
+  transition: left 0.08s linear, top 0.08s linear;
 }
 
 /* Grouped button clusters: a raised surface for each thumb. */
@@ -1336,8 +1405,8 @@ code {
     min-height: 118px;
   }
 
-  .joystick {
-    width: min(280px, 34vw);
+  .trackpad {
+    min-height: 200px;
   }
 
   .remote-key {
@@ -1443,15 +1512,23 @@ code {
     font-size: 1.3rem;
   }
 
-  /* Narrow phones: keep the joystick usable but leave room for both button
-     clusters in the first screenful. */
+  /* Narrow phones: the touchpad keeps a usable height and the tools stack. */
   .remote-body {
     gap: 10px;
     padding: 12px 12px 14px;
   }
 
-  .joystick {
-    width: min(220px, 64vw, 34vh);
+  .trackpad {
+    min-height: 190px;
+    max-height: 40vh;
+  }
+
+  .trackpad-tools {
+    flex-wrap: wrap;
+  }
+
+  .trackpad-hint {
+    flex-basis: 100%;
   }
 
   .remote-cluster {

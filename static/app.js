@@ -6,25 +6,31 @@
    X-Token header (never in the address bar). */
 
 const TOKEN_KEY = 'mando_token';
-const JOYSTICK_HELP_KEY = 'mando_joystick_help';        // whether the controller help is open
+const REMOTE_HELP_KEY = 'mando_joystick_help';          // kept from older versions on purpose
 const AIR_SENSITIVITY_KEY = 'mando_air_sensitivity';    // air mode sensitivity
 const STATUS_INTERVAL = 5000;    // ms between /api/status polls
 const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
 
 // Client-side settings: they only affect this phone and live in localStorage.
 const SETTINGS_KEY = 'mando_settings';
+const SETTINGS_VERSION = 2;
 
-// Remote joystick.
-const JOYSTICK_DEAD_ZONE = 0.18;  // fraction of the radius that is ignored at the center
-const JOYSTICK_MAX_SPEED = 26;    // cursor pixels per frame, constant past the dead zone
-const POINTER_LIMIT = 2000;       // contract cap for dx/dy
+// Remote touchpad (relative finger movement) and cursor map.
+const POINTER_LIMIT = 2000;       // contract cap for dx/dy per request
 const MAX_POINTER_IN_FLIGHT = 3;  // unresolved mouse requests at most
+const TRACKPAD_MAX_STEP = 200;    // maximum cursor pixels sent per animation frame
+const TRACKPAD_TAP_MS = 250;      // shorter press without movement = tap
+const TRACKPAD_MOVE_PX = 10;      // finger movement that turns a press into a move
+const TRACKPAD_HOLD_MS = 450;     // long-press delay that starts dragging
+const SCROLL_STEP_PX = 16;        // finger pixels per wheel notch
+const SCROLL_NOTCH = 120;         // wheel units per notch (contract)
+const SCROLL_THROTTLE_MS = 60;    // minimum time between scroll requests
 
-// Settings defaults (the joystick constants above are the source of truth).
+// Settings defaults.
 const SETTINGS_DEFAULTS = {
-  v: 1,
-  joystickSpeed: JOYSTICK_MAX_SPEED,
-  joystickDeadZone: Math.round(JOYSTICK_DEAD_ZONE * 100),
+  v: SETTINGS_VERSION,
+  trackpadSpeed: 2.0,      // cursor pixels per finger pixel
+  fineFactor: 0.25,        // multiplier while Precision is on
   mirrorQuality: 70,       // base JPEG quality of the mirror stream
   mirrorWidth: 1280,       // base width of the mirror stream
   vibration: true,
@@ -78,18 +84,38 @@ let qrSignature = '';
 let lastQrAttempt = 0;
 let qrHidden = false;
 
-// Pending pointer movement, shared by the joystick and air mode.
+// Pending pointer movement, shared by the touchpad and air mode.
 const pointerPending = { dx: 0, dy: 0 };
 
-// Joystick state (Remote tab).
-const joystick = {
-  pointerId: null,           // pointer that is holding the stick
-  held: false,               // the stick is currently being dragged
-  frame: 0,                  // pending requestAnimationFrame of the stick loop
-  lastTime: 0,               // timestamp of the previous stick frame
-  radius: 1,                 // base radius in CSS px
-  nx: 0,                     // deflection in the -1..1 range
-  ny: 0
+// Touchpad state (Remote tab).
+const trackpadState = {
+  pointers: new Map(),       // pointerId -> last client position {x, y}
+  mode: '',                  // '' | 'move' | 'scroll' | 'drag' | 'ignore'
+  startX: 0,                 // first finger press position
+  startY: 0,
+  startT: 0,                 // first finger press time
+  twoFingerT: 0,             // time the second finger landed
+  moved: false,              // the finger moved past TRACKPAD_MOVE_PX
+  longPressTimer: 0,
+  scrollAcc: 0,              // accumulated two-finger vertical movement
+  scrollLast: 0,             // last scroll request time
+  scrollSent: 0,             // wheel notches sent in this gesture
+  lastCenterY: 0,            // last two-finger center (scroll)
+  accX: 0,                   // pending finger delta (CSS px)
+  accY: 0,
+  frame: 0,                  // pending requestAnimationFrame of the delta
+  precision: false           // session-only Precision toggle
+};
+
+// Cursor map: union of the monitors plus the last known (or optimistic) cursor.
+const cursorView = {
+  valid: false,
+  x0: 0,
+  y0: 0,
+  width: 1,
+  height: 1,
+  x: 0,
+  y: 0
 };
 
 // Mirror state (live screen).
@@ -273,10 +299,12 @@ function init() {
   el.qrHide = $('#qr-hide');
   el.tokenQrHide = $('#token-qr-hide');
 
-  el.joystick = $('#joystick');
-  el.joystickKnob = $('#joystick-knob');
-  el.joystickHint = $('#joystick-hint');
-  el.joystickHelp = $('#joystick-help');
+  el.trackpad = $('#trackpad');
+  el.trackpadHint = $('#trackpad-hint');
+  el.precisionToggle = $('#precision-toggle');
+  el.cursorMap = $('#cursor-map');
+  el.cursorDot = $('#cursor-dot');
+  el.remoteHelp = $('#joystick-help');
 
   el.airMode = $('#air-mode');
   el.airModeToggle = $('#air-mode-toggle');
@@ -314,8 +342,8 @@ function init() {
   // Settings tab.
   el.settingsSpeed = $('#settings-speed');
   el.settingsSpeedValue = $('#settings-speed-value');
-  el.settingsDeadzone = $('#settings-deadzone');
-  el.settingsDeadzoneValue = $('#settings-deadzone-value');
+  el.settingsFine = $('#settings-fine');
+  el.settingsFineValue = $('#settings-fine-value');
   el.settingsQuality = $('#settings-quality');
   el.settingsWidth = $('#settings-width');
   el.settingsVibration = $('#settings-vibration');
@@ -361,9 +389,9 @@ function init() {
 
   document.addEventListener('visibilitychange', onVisibilityChange);
 
-  // Joystick, air mode, QR card and preferences.
-  initJoystick();
-  initJoystickHelp();
+  // Touchpad, air mode, QR card and preferences.
+  initTrackpad();
+  initRemoteHelp();
   initAirMode();
   initQrCard();
   initMirror();
@@ -403,7 +431,7 @@ function tokenFromUrl() {
 
 function showTokenScreen(message) {
   stopTimers();
-  stopJoystick();
+  stopTrackpad();
   disableAirMode();
   stopStream();
   closeKeyboard();
@@ -588,6 +616,9 @@ function applyStatus(data) {
 
   // Mirror monitor chips (need status.monitors).
   updateMonitorChips();
+
+  // Cursor map (needs status.cursor and status.monitors).
+  setCursorFromStatus(data);
 
   // The QR card needs the network IP from the status to build the link.
   loadQrCard();
@@ -879,35 +910,65 @@ function savePreference(key, value) {
   }
 }
 
-/* ---------- Remote joystick: move the PC cursor ---------- */
+/* ---------- Remote touchpad: relative cursor movement ---------- */
 
-const JOYSTICK_HINT_BASE = 'Drag the stick to move the PC cursor';
-const JOYSTICK_HINT_AIR = 'Air mode on · tilt the phone or calibrate';
+const TRACKPAD_HINT_BASE = 'Drag to move · tap to click · two fingers to scroll';
 
 let airPermissionPending = false;
-let joystickClassTimer = 0;
 
-function initJoystick() {
-  el.joystickHint.textContent = JOYSTICK_HINT_BASE;
-  el.joystick.addEventListener('pointerdown', onJoystickDown);
-  el.joystick.addEventListener('pointermove', onJoystickMove);
-  el.joystick.addEventListener('pointerup', onJoystickUp);
-  el.joystick.addEventListener('pointercancel', onJoystickUp);
-  el.joystick.addEventListener('lostpointercapture', onJoystickUp);
-  el.joystick.addEventListener('contextmenu', (event) => event.preventDefault());
+function initTrackpad() {
+  updateTrackpadHint();
+  el.trackpad.addEventListener('pointerdown', onTrackpadDown);
+  el.trackpad.addEventListener('pointermove', onTrackpadMove);
+  el.trackpad.addEventListener('pointerup', onTrackpadUp);
+  el.trackpad.addEventListener('pointercancel', onTrackpadUp);
+  el.trackpad.addEventListener('lostpointercapture', onTrackpadUp);
+  el.trackpad.addEventListener('contextmenu', (event) => event.preventDefault());
+  el.precisionToggle.addEventListener('click', togglePrecision);
 
-  // If the browser pauses the page, release the stick.
-  window.addEventListener('blur', stopJoystick);
+  // If the browser pauses the page, release whatever was being dragged.
+  window.addEventListener('blur', stopTrackpad);
 }
 
 /* Collapsible extras (air mode and help), collapsed by default so it never
    pushes the remote layout around. It still remembers the user's choice. */
-function initJoystickHelp() {
-  const stored = readPreference(JOYSTICK_HELP_KEY);
-  el.joystickHelp.open = stored === 'open';
-  el.joystickHelp.addEventListener('toggle', () => {
-    savePreference(JOYSTICK_HELP_KEY, el.joystickHelp.open ? 'open' : 'closed');
+function initRemoteHelp() {
+  const stored = readPreference(REMOTE_HELP_KEY);
+  el.remoteHelp.open = stored === 'open';
+  el.remoteHelp.addEventListener('toggle', () => {
+    savePreference(REMOTE_HELP_KEY, el.remoteHelp.open ? 'open' : 'closed');
   });
+}
+
+/* Precision toggle: session only, it slows the pointer down for fine placement. */
+function togglePrecision() {
+  trackpadState.precision = !trackpadState.precision;
+  updateTrackpadHint();
+  vibrate(8);
+}
+
+function updateTrackpadHint() {
+  if (!el.trackpadHint) {
+    return;
+  }
+  if (trackpadState.precision) {
+    const speed = trackpadSpeed();
+    el.trackpadHint.textContent = 'Precision on · moves at ' + speed.toFixed(2) + '× speed';
+  } else {
+    el.trackpadHint.textContent = TRACKPAD_HINT_BASE;
+  }
+  el.precisionToggle.classList.toggle('on', trackpadState.precision);
+  el.precisionToggle.setAttribute('aria-pressed', trackpadState.precision ? 'true' : 'false');
+}
+
+/* Cursor pixels per finger pixel, multiplied by the Precision factor. */
+function trackpadSpeed() {
+  return settings.trackpadSpeed * (trackpadState.precision ? settings.fineFactor : 1);
+}
+
+/* With the keyboard panel open the pad ignores pointers to avoid ghost moves. */
+function trackpadIgnored() {
+  return !token || mirror.keyboardOpen;
 }
 
 function vibrate(milliseconds) {
@@ -923,106 +984,315 @@ function vibrate(milliseconds) {
   }
 }
 
-function onJoystickDown(event) {
-  if (!token || joystick.held) {
+function onTrackpadDown(event) {
+  if (trackpadIgnored()) {
     return;
   }
   event.preventDefault();
   try {
-    el.joystick.setPointerCapture(event.pointerId);
+    el.trackpad.setPointerCapture(event.pointerId);
   } catch (error) {
-    // Without capture the stick still works inside the base.
+    // Without capture the pad still works inside its area.
   }
-  joystick.pointerId = event.pointerId;
-  joystick.held = true;
-  joystick.nx = 0;
-  joystick.ny = 0;
-  moveKnob(event);
-  el.joystick.classList.add('held');
-  vibrate(8);
+  trackpadState.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  el.trackpad.classList.add('held');
 
-  joystick.lastTime = performance.now();
-  if (!joystick.frame) {
-    joystick.frame = window.requestAnimationFrame(joystickFrame);
+  if (trackpadState.pointers.size === 1) {
+    const now = performance.now();
+    trackpadState.mode = '';
+    trackpadState.startX = event.clientX;
+    trackpadState.startY = event.clientY;
+    trackpadState.startT = now;
+    trackpadState.moved = false;
+    trackpadState.scrollAcc = 0;
+    trackpadState.scrollSent = 0;
+    trackpadState.accX = 0;
+    trackpadState.accY = 0;
+    vibrate(6);
+    // A long press without moving starts dragging (mouse_down).
+    clearTimeout(trackpadState.longPressTimer);
+    trackpadState.longPressTimer = setTimeout(beginTrackpadDrag, TRACKPAD_HOLD_MS);
+    return;
+  }
+
+  if (trackpadState.pointers.size === 2) {
+    // Second finger: no long press and no drag; this is a scroll gesture.
+    clearTimeout(trackpadState.longPressTimer);
+    if (trackpadState.mode === 'drag') {
+      finishTrackpadDrag();
+    }
+    trackpadState.mode = 'scroll';
+    trackpadState.twoFingerT = performance.now();
+    trackpadState.moved = false;
+    trackpadState.scrollAcc = 0;
+    trackpadState.scrollSent = 0;
+    trackpadState.lastCenterY = trackpadCenterY();
+    // Anything pending from the first finger no longer applies.
+    trackpadState.accX = 0;
+    trackpadState.accY = 0;
+    resetPointerQueue();
   }
 }
 
-function onJoystickMove(event) {
-  if (!joystick.held || event.pointerId !== joystick.pointerId) {
+/* One-finger movement: accumulate the finger delta; once it passes the
+   threshold the gesture becomes a cursor move. Dragging (after a long press)
+   also sends moves with the same speed. */
+function onTrackpadMove(event) {
+  if (!trackpadState.pointers.has(event.pointerId)) {
     return;
   }
   event.preventDefault();
-  moveKnob(event);
+  const coalesced = typeof event.getCoalescedEvents === 'function' ? event.getCoalescedEvents() : [];
+  const points = coalesced.length ? coalesced : [event];
+  for (let i = 0; i < points.length; i += 1) {
+    const point = points[i];
+    const previous = trackpadState.pointers.get(event.pointerId);
+    if (!previous) {
+      return;
+    }
+    const x = point.clientX;
+    const y = point.clientY;
+    trackpadState.pointers.set(event.pointerId, { x: x, y: y });
+    if (trackpadState.pointers.size === 1) {
+      // While a two-finger scroll lifts one finger the leftover finger must
+      // not start moving the cursor or turn the gesture into a tap.
+      if (trackpadState.mode === 'scroll') {
+        return;
+      }
+      onOneFingerMove(previous.x, previous.y, x, y);
+    } else if (trackpadState.pointers.size === 2) {
+      onTwoFingerMove();
+    }
+  }
 }
 
-function onJoystickUp(event) {
-  if (event.pointerId !== undefined && event.pointerId !== joystick.pointerId) {
+function onOneFingerMove(previousX, previousY, x, y) {
+  const dx = x - previousX;
+  const dy = y - previousY;
+
+  if (!trackpadState.moved) {
+    const travelled = Math.hypot(x - trackpadState.startX, y - trackpadState.startY);
+    if (travelled > TRACKPAD_MOVE_PX) {
+      trackpadState.moved = true;
+      clearTimeout(trackpadState.longPressTimer);
+      if (!trackpadState.mode) {
+        trackpadState.mode = 'move';
+      }
+    }
+  }
+
+  if (trackpadState.mode === 'move' || trackpadState.mode === 'drag') {
+    // The whole delta since the press is accumulated from the start, so the
+    // cursor does not lag behind the finger by the threshold distance.
+    trackpadState.accX += dx;
+    trackpadState.accY += dy;
+    scheduleTrackpadFrame();
+  }
+}
+
+/* Two-finger movement: the vertical travel of the center becomes wheel notches
+   (finger up = scroll down, like a laptop touchpad). */
+function onTwoFingerMove() {
+  const centerY = trackpadCenterY();
+  const delta = trackpadState.lastCenterY - centerY;
+  trackpadState.lastCenterY = centerY;
+  if (!delta) {
     return;
   }
-  stopJoystick();
-}
-
-/* Places the knob where the finger is (clamped to the base) and stores the
-   normalized deflection used by the frame loop. */
-function moveKnob(event) {
-  const rect = el.joystick.getBoundingClientRect();
-  const radius = Math.max(1, rect.width / 2);
-  const dx = event.clientX - (rect.left + rect.width / 2);
-  const dy = event.clientY - (rect.top + rect.height / 2);
-  const distance = Math.hypot(dx, dy);
-  const scale = distance > radius ? radius / distance : 1;
-  const knobDx = dx * scale;
-  const knobDy = dy * scale;
-  joystick.radius = radius;
-  joystick.nx = knobDx / radius;
-  joystick.ny = knobDy / radius;
-  el.joystickKnob.style.transform =
-    'translate(calc(-50% + ' + knobDx + 'px), calc(-50% + ' + knobDy + 'px))';
-}
-
-/* Once per animation frame: turns the stick direction into cursor pixels.
-   Outside the dead zone the cursor always moves at the same constant speed,
-   so the stick feels like the old drag and not like an accelerating ramp. */
-function joystickFrame(now) {
-  joystick.frame = 0;
-  if (!joystick.held || !token) {
+  trackpadState.scrollAcc += delta;
+  const notches = Math.trunc(Math.abs(trackpadState.scrollAcc) / SCROLL_STEP_PX);
+  if (notches < 1) {
     return;
   }
-  const elapsed = Math.min(64, now - (joystick.lastTime || now)) / 16.6667;
-  joystick.lastTime = now;
-
-  const magnitude = Math.min(1, Math.hypot(joystick.nx, joystick.ny));
-  const deadZone = settings.joystickDeadZone / 100;
-  if (magnitude > deadZone) {
-    // Constant speed in the stick direction (normalized, so diagonals do not
-    // move faster). Pushing farther does not change the speed.
-    const ux = joystick.nx / magnitude;
-    const uy = joystick.ny / magnitude;
-    accumulatePointer(
-      ux * settings.joystickSpeed * elapsed,
-      uy * settings.joystickSpeed * elapsed
-    );
+  const now = performance.now();
+  if (now - trackpadState.scrollLast < SCROLL_THROTTLE_MS) {
+    return;
   }
-  joystick.frame = window.requestAnimationFrame(joystickFrame);
+  const direction = trackpadState.scrollAcc < 0 ? -1 : 1;
+  // Fingers moving down (positive delta) scroll up (dy>0); moving up scrolls down.
+  const dy = direction * SCROLL_NOTCH;
+  trackpadState.scrollAcc -= direction * SCROLL_STEP_PX;
+  trackpadState.scrollLast = now;
+  trackpadState.scrollSent += 1;
+  sendGestureAction({ action: 'scroll', dy: dy });
 }
 
-/* Stops the stick: zeroes the pending movement and returns the knob to the center. */
-function stopJoystick() {
-  if (joystick.frame) {
-    window.cancelAnimationFrame(joystick.frame);
-    joystick.frame = 0;
+function trackpadCenterY() {
+  let sum = 0;
+  let count = 0;
+  trackpadState.pointers.forEach((point) => {
+    sum += point.y;
+    count += 1;
+  });
+  return count ? sum / count : 0;
+}
+
+function onTrackpadUp(event) {
+  if (!trackpadState.pointers.has(event.pointerId)) {
+    return;
   }
-  joystick.held = false;
-  joystick.pointerId = null;
-  joystick.nx = 0;
-  joystick.ny = 0;
+  event.preventDefault();
+  trackpadState.pointers.delete(event.pointerId);
+  try {
+    el.trackpad.releasePointerCapture(event.pointerId);
+  } catch (error) {
+    /* already released */
+  }
+
+  if (trackpadState.pointers.size === 0) {
+    finishTrackpadGesture();
+  } else if (trackpadState.mode === 'scroll') {
+    // Finger one of two lifted: keep the gesture alive until the last finger
+    // goes, so a quick two-finger tap can still become a right click.
+    clearTimeout(trackpadState.longPressTimer);
+  } else {
+    // One finger of a two-finger gesture lifted: ignore what is left so it
+    // cannot turn into an accidental click or move.
+    trackpadState.mode = 'ignore';
+    clearTimeout(trackpadState.longPressTimer);
+  }
+}
+
+function finishTrackpadGesture() {
+  clearTimeout(trackpadState.longPressTimer);
+  el.trackpad.classList.remove('held');
+
+  if (trackpadState.mode === 'drag') {
+    finishTrackpadDrag();
+  } else if (trackpadState.mode === 'move') {
+    flushTrackpadFrame();
+  } else if (trackpadState.mode === 'scroll') {
+    // Send the notches still pending in the accumulator: without this a small
+    // scroll could be swallowed by the throttle window at the end of a gesture.
+    const pending = Math.trunc(Math.abs(trackpadState.scrollAcc) / SCROLL_STEP_PX);
+    if (pending > 0) {
+      const direction = trackpadState.scrollAcc < 0 ? -1 : 1;
+      for (let i = 0; i < pending; i += 1) {
+        sendGestureAction({ action: 'scroll', dy: direction * SCROLL_NOTCH });
+      }
+      trackpadState.scrollSent += pending;
+      trackpadState.scrollAcc = 0;
+    }
+    // A quick two-finger tap without scrolling is a right click.
+    const duration = performance.now() - trackpadState.twoFingerT;
+    if (!trackpadState.scrollSent && duration < TRACKPAD_TAP_MS) {
+      sendGestureAction({ action: 'click', button: 'right' });
+      vibrate(10);
+    }
+  } else if (trackpadState.mode === '') {
+    // No movement and a short press: left click where the cursor is.
+    const duration = performance.now() - trackpadState.startT;
+    if (!trackpadState.moved && duration < TRACKPAD_TAP_MS) {
+      flushPointer();
+      sendGestureAction({ action: 'click', button: 'left' });
+      vibrate(10);
+    }
+  }
+
+  resetTrackpadGesture();
+}
+
+function beginTrackpadDrag() {
+  if (!token || trackpadState.pointers.size !== 1 || trackpadState.moved ||
+      trackpadState.mode === 'scroll' || trackpadState.mode === 'drag') {
+    return;
+  }
+  trackpadState.mode = 'drag';
+  // Pre-drag jitter (< threshold) is discarded: the drag starts from here.
+  trackpadState.accX = 0;
+  trackpadState.accY = 0;
   resetPointerQueue();
-  if (el.joystickKnob) {
-    el.joystickKnob.style.transform = 'translate(-50%, -50%)';
+  el.trackpad.classList.add('dragging');
+  el.trackpadHint.textContent = 'Dragging';
+  vibrate(12);
+  sendGestureAction({ action: 'mouse_down', button: 'left' });
+}
+
+function finishTrackpadDrag() {
+  flushTrackpadFrame();
+  el.trackpad.classList.remove('dragging');
+  updateTrackpadHint();
+  sendGestureAction({ action: 'mouse_up', button: 'left' });
+}
+
+/* Full stop: used when leaving the tab, hiding the page, opening the keyboard
+   or showing the access screen. Sends mouse_up if a drag was in progress. */
+function stopTrackpad() {
+  clearTimeout(trackpadState.longPressTimer);
+  if (trackpadState.mode === 'drag') {
+    finishTrackpadDrag();
   }
-  if (el.joystick) {
-    el.joystick.classList.remove('held', 'moving');
+  resetTrackpadGesture();
+}
+
+function resetTrackpadGesture() {
+  trackpadState.pointers.clear();
+  trackpadState.mode = '';
+  trackpadState.moved = false;
+  trackpadState.scrollAcc = 0;
+  trackpadState.scrollSent = 0;
+  trackpadState.accX = 0;
+  trackpadState.accY = 0;
+  if (trackpadState.frame) {
+    window.cancelAnimationFrame(trackpadState.frame);
+    trackpadState.frame = 0;
   }
+  if (el.trackpad) {
+    el.trackpad.classList.remove('held', 'dragging');
+  }
+  updateTrackpadHint();
+}
+
+/* Once per animation frame: turns the accumulated finger delta into cursor
+   pixels, capped so a fast swipe cannot jump across the whole screen. */
+function scheduleTrackpadFrame() {
+  if (trackpadState.frame || !token) {
+    return;
+  }
+  trackpadState.frame = window.requestAnimationFrame(processTrackpadFrame);
+}
+
+function processTrackpadFrame() {
+  trackpadState.frame = 0;
+  if (!token) {
+    return;
+  }
+  if (pointerInFlight >= MAX_POINTER_IN_FLIGHT) {
+    scheduleTrackpadFrame();
+    return;
+  }
+  const speed = trackpadSpeed();
+  const dx = clamp(Math.round(trackpadState.accX * speed), TRACKPAD_MAX_STEP);
+  const dy = clamp(Math.round(trackpadState.accY * speed), TRACKPAD_MAX_STEP);
+  if (!dx && !dy) {
+    return;
+  }
+  // Keep the finger delta that has not become pixels yet (rounding included).
+  trackpadState.accX -= dx / speed;
+  trackpadState.accY -= dy / speed;
+  sendPointerMove(dx, dy);
+}
+
+/* Sends the last pending delta right now (before a click or when lifting). */
+function flushTrackpadFrame() {
+  if (trackpadState.frame) {
+    window.cancelAnimationFrame(trackpadState.frame);
+    trackpadState.frame = 0;
+  }
+  const speed = trackpadSpeed();
+  const dx = clamp(Math.round(trackpadState.accX * speed), TRACKPAD_MAX_STEP);
+  const dy = clamp(Math.round(trackpadState.accY * speed), TRACKPAD_MAX_STEP);
+  trackpadState.accX = 0;
+  trackpadState.accY = 0;
+  if (dx || dy) {
+    sendPointerMove(dx, dy);
+  }
+}
+
+/* One-shot gesture action (click, mouse_down, mouse_up, scroll): fire and
+   forget, errors are already reported to the connection dot by sendRawAction. */
+function sendGestureAction(body) {
+  sendRawAction(body).catch(() => {});
 }
 
 /* ---------- Sending to the server ---------- */
@@ -1089,14 +1359,88 @@ function sendPointerMove(dx, dy) {
     dx: clamp(dx, POINTER_LIMIT),
     dy: clamp(dy, POINTER_LIMIT)
   });
-  promise.finally(() => {
-    pointerInFlight = Math.max(0, pointerInFlight - 1);
+  promise
+    .catch(() => {})
+    .finally(() => {
+      pointerInFlight = Math.max(0, pointerInFlight - 1);
+    });
+  // Optimistic cursor map: the dot follows the finger before the next poll.
+  cursorOptimisticMove(dx, dy);
+}
+
+/* ---------- Cursor map (fed by /api/status "cursor") ---------- */
+
+function setCursorFromStatus(data) {
+  const cursor = data ? data.cursor : null;
+  const monitors = data && Array.isArray(data.monitors) ? data.monitors : [];
+  const rects = monitors.filter((monitor) => monitor &&
+    Number.isFinite(Number(monitor.x)) &&
+    Number.isFinite(Number(monitor.y)) &&
+    Number.isFinite(Number(monitor.width)) &&
+    Number.isFinite(Number(monitor.height)));
+
+  if (!cursor || !rects.length ||
+      !Number.isFinite(Number(cursor.x)) || !Number.isFinite(Number(cursor.y))) {
+    // Older server (or no monitor info): the map cannot be drawn.
+    cursorView.valid = false;
+    updateCursorMap();
+    return;
+  }
+
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  rects.forEach((monitor) => {
+    const x = Number(monitor.x);
+    const y = Number(monitor.y);
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x + Number(monitor.width));
+    y1 = Math.max(y1, y + Number(monitor.height));
   });
-  el.joystick.classList.add('moving');
-  clearTimeout(joystickClassTimer);
-  joystickClassTimer = setTimeout(() => {
-    el.joystick.classList.remove('moving');
-  }, 250);
+
+  cursorView.valid = true;
+  cursorView.x0 = x0;
+  cursorView.y0 = y0;
+  cursorView.width = Math.max(1, x1 - x0);
+  cursorView.height = Math.max(1, y1 - y0);
+  cursorView.x = Number(cursor.x);
+  cursorView.y = Number(cursor.y);
+  updateCursorMap();
+}
+
+function cursorOptimisticMove(dx, dy) {
+  if (!cursorView.valid) {
+    return;
+  }
+  cursorView.x = Math.max(cursorView.x0,
+    Math.min(cursorView.x0 + cursorView.width, cursorView.x + dx));
+  cursorView.y = Math.max(cursorView.y0,
+    Math.min(cursorView.y0 + cursorView.height, cursorView.y + dy));
+  updateCursorMap();
+}
+
+function updateCursorMap() {
+  if (!el.cursorMap || !el.cursorDot) {
+    return;
+  }
+  if (!cursorView.valid || !token) {
+    el.cursorMap.hidden = true;
+    return;
+  }
+  el.cursorMap.hidden = false;
+  const left = clampPercent(((cursorView.x - cursorView.x0) / cursorView.width) * 100);
+  const top = clampPercent(((cursorView.y - cursorView.y0) / cursorView.height) * 100);
+  el.cursorDot.style.left = left.toFixed(2) + '%';
+  el.cursorDot.style.top = top.toFixed(2) + '%';
+}
+
+function clampPercent(value) {
+  if (!Number.isFinite(value)) {
+    return 50;
+  }
+  return Math.max(0, Math.min(100, value));
 }
 
 /* Sends the pending movement right now (used before a click). */
@@ -1253,7 +1597,6 @@ function enableAirMode() {
   window.addEventListener('deviceorientation', onOrientation);
   updateAirSwitch(true);
   el.airModeControls.hidden = false;
-  el.joystickHint.textContent = JOYSTICK_HINT_AIR;
   toast('Air mode on.', 'ok');
 
   // If the browser sends no data (e.g. desktop), it turns itself off.
@@ -1276,9 +1619,6 @@ function disableAirMode() {
   updateAirSwitch(false);
   if (el.airModeControls) {
     el.airModeControls.hidden = true;
-  }
-  if (el.joystickHint) {
-    el.joystickHint.textContent = JOYSTICK_HINT_BASE;
   }
 }
 
@@ -2016,7 +2356,7 @@ function openKeyboard() {
   }
   mirror.keyboardOpen = true;
   cancelMirrorGesture(); // avoids ghost clicks while typing
-  stopJoystick();          // no ghost moves/clicks while typing
+  stopTrackpad();          // no ghost moves/clicks while typing
   el.keyboardPanel.hidden = false;
   el.keyboardToggle.setAttribute('aria-expanded', 'true');
   mirror.previousText = el.keyboardInput.value;
@@ -2141,7 +2481,9 @@ async function sendKeyboardAction(action, params) {
 /* ---------- Client-side settings (localStorage) ---------- */
 
 /* Reads and validates the stored settings: unknown/invalid values fall back to
-   the defaults, so a corrupt entry can never break the UI. */
+   the defaults, so a corrupt entry can never break the UI. Entries from the old
+   joystick schema (v1) are migrated: their joystickSpeed/joystickDeadZone keys
+   are ignored and the touchpad values start from the new defaults. */
 function loadSettings() {
   const result = Object.assign({}, SETTINGS_DEFAULTS);
   try {
@@ -2153,8 +2495,8 @@ function loadSettings() {
     if (!parsed || typeof parsed !== 'object') {
       return result;
     }
-    result.joystickSpeed = clampSetting(parsed.joystickSpeed, 8, 60, SETTINGS_DEFAULTS.joystickSpeed, 2);
-    result.joystickDeadZone = clampSetting(parsed.joystickDeadZone, 5, 40, SETTINGS_DEFAULTS.joystickDeadZone, 1);
+    result.trackpadSpeed = clampSetting(parsed.trackpadSpeed, 0.5, 4, SETTINGS_DEFAULTS.trackpadSpeed, 0.1);
+    result.fineFactor = clampSetting(parsed.fineFactor, 0.1, 1, SETTINGS_DEFAULTS.fineFactor, 0.05);
     result.mirrorQuality = pickSetting(parsed.mirrorQuality, [50, 70, 85], SETTINGS_DEFAULTS.mirrorQuality);
     result.mirrorWidth = pickSetting(parsed.mirrorWidth, [720, 1280, 1920], SETTINGS_DEFAULTS.mirrorWidth);
     result.vibration = typeof parsed.vibration === 'boolean' ? parsed.vibration : SETTINGS_DEFAULTS.vibration;
@@ -2179,7 +2521,9 @@ function clampSetting(value, min, max, fallback, step) {
     return fallback;
   }
   const rounded = Math.round(number / step) * step;
-  return Math.max(min, Math.min(max, rounded));
+  // Avoid float noise like 0.30000000000000004 in the stored JSON.
+  const clean = step < 1 ? Number(rounded.toFixed(2)) : rounded;
+  return Math.max(min, Math.min(max, clean));
 }
 
 function pickSetting(value, allowed, fallback) {
@@ -2187,16 +2531,17 @@ function pickSetting(value, allowed, fallback) {
   return allowed.indexOf(number) !== -1 ? number : fallback;
 }
 
-/* Copies the defaults into the controls (first paint and after a reset). */
+/* Copies the stored settings into the controls (first paint and after a reset). */
 function applySettingsToControls() {
-  el.settingsSpeed.value = String(settings.joystickSpeed);
-  el.settingsSpeedValue.textContent = settings.joystickSpeed + ' px/frame';
-  el.settingsDeadzone.value = String(settings.joystickDeadZone);
-  el.settingsDeadzoneValue.textContent = settings.joystickDeadZone + '%';
+  el.settingsSpeed.value = String(settings.trackpadSpeed);
+  el.settingsSpeedValue.textContent = settings.trackpadSpeed.toFixed(1) + '×';
+  el.settingsFine.value = String(Math.round(settings.fineFactor * 100));
+  el.settingsFineValue.textContent = Math.round(settings.fineFactor * 100) + '%';
   el.settingsQuality.value = String(settings.mirrorQuality);
   el.settingsWidth.value = String(settings.mirrorWidth);
   el.settingsVibration.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
   el.settingsWake.setAttribute('aria-checked', settings.wakeLock ? 'true' : 'false');
+  updateTrackpadHint();
 }
 
 /* Full access link rebuilt in JS: the token is never painted nor stored in a
@@ -2243,14 +2588,17 @@ function initSettings() {
   saveSettings();
 
   el.settingsSpeed.addEventListener('input', () => {
-    settings.joystickSpeed = Number(el.settingsSpeed.value);
-    el.settingsSpeedValue.textContent = settings.joystickSpeed + ' px/frame';
+    settings.trackpadSpeed = Number(el.settingsSpeed.value) || SETTINGS_DEFAULTS.trackpadSpeed;
+    el.settingsSpeedValue.textContent = settings.trackpadSpeed.toFixed(1) + '×';
+    updateTrackpadHint();
     saveSettings();
   });
 
-  el.settingsDeadzone.addEventListener('input', () => {
-    settings.joystickDeadZone = Number(el.settingsDeadzone.value);
-    el.settingsDeadzoneValue.textContent = settings.joystickDeadZone + '%';
+  el.settingsFine.addEventListener('input', () => {
+    const percent = Number(el.settingsFine.value) || 25;
+    settings.fineFactor = percent / 100;
+    el.settingsFineValue.textContent = percent + '%';
+    updateTrackpadHint();
     saveSettings();
   });
 
@@ -2371,7 +2719,7 @@ function setTab(name) {
   });
   if (name !== 'screen') {
     // Leaving Remote: no point in keeping the cursor moving.
-    stopJoystick();
+    stopTrackpad();
     disableAirMode();
   }
   // The mirror loop only runs while its tab is visible.
@@ -2420,9 +2768,9 @@ function onVisibilityChange() {
     }
     updateWakeLock();
   } else {
-    // No browser tab in sight: no frames to request and no stick to keep.
+    // No browser tab in sight: no frames to request and no pad to keep.
     stopStream();
-    stopJoystick();
+    stopTrackpad();
     updateWakeLock();
   }
 }

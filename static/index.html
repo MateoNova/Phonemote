@@ -269,15 +269,22 @@
         </dl>
       </section>
 
-      <!-- Remote tab: TV-remote body with a centered joystick and emoji buttons. -->
+      <!-- Remote tab: precision touchpad, cursor map and emoji buttons. -->
       <section id="view-screen" class="view" role="tabpanel" aria-labelledby="tab-screen" hidden>
         <div class="remote-body">
-          <p id="joystick-hint" class="joystick-hint">Drag the stick to move the PC cursor</p>
-          <div id="joystick" class="joystick" role="group"
-               aria-label="Joystick to move the PC cursor: drag the stick in the direction you want the cursor to go">
-            <div id="joystick-knob" class="joystick-knob" aria-hidden="true">
-              <svg class="icon"><use href="#i-mouse"/></svg>
-            </div>
+          <!-- Laptop-style touchpad: relative finger movement for precise control. -->
+          <div class="trackpad-wrap">
+            <div id="trackpad" class="trackpad" role="application"
+                 aria-label="Touchpad: drag to move the PC cursor, tap to click, two fingers to scroll"></div>
+          </div>
+          <div class="trackpad-tools">
+            <button id="precision-toggle" class="chip" type="button" aria-pressed="false"
+                    title="Slow the pointer for precise placement">🎯 Precision</button>
+            <span id="trackpad-hint" class="trackpad-hint" aria-hidden="true">Drag to move · tap to click · two fingers to scroll</span>
+          </div>
+          <!-- Thin cursor map fed by /api/status "cursor"; hidden if the server does not report it. -->
+          <div id="cursor-map" class="cursor-map" aria-hidden="true" hidden>
+            <span id="cursor-dot" class="cursor-dot"></span>
           </div>
 
           <!-- Left thumb: mouse buttons. Emoji only, labelled for screen readers. -->
@@ -366,7 +373,7 @@
 
             <div class="remote-help">
               <ul>
-                <li><strong>The stick:</strong> drag it to move the cursor. It always moves at a steady speed in the direction you push.</li>
+                <li><strong>The touchpad:</strong> drag a finger to move the cursor. Tap to click, press and hold to drag, and use two fingers to scroll.</li>
                 <li><strong>Left click and Right click:</strong> click at the cursor's position.</li>
                 <li><strong>Double click:</strong> open files or folders with two quick clicks.</li>
                 <li><strong>Media and volume:</strong> control what the PC is playing and its sound.</li>
@@ -447,29 +454,29 @@
       <!-- Settings tab: client-side preferences, saved in this browser only. -->
       <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" hidden>
 
-        <h2 class="section-title">Joystick</h2>
+        <h2 class="section-title">Touchpad</h2>
         <div class="settings-card">
           <div class="setting">
             <div class="setting-head">
-              <label class="setting-name" for="settings-speed">Cursor speed</label>
-              <output id="settings-speed-value" class="setting-value" for="settings-speed">26 px/frame</output>
+              <label class="setting-name" for="settings-speed">Pointer speed</label>
+              <output id="settings-speed-value" class="setting-value" for="settings-speed">2.0×</output>
             </div>
             <input id="settings-speed" class="setting-range" type="range"
-                   min="8" max="60" step="2" value="26">
-            <p class="setting-help">How many pixels the cursor moves every frame.</p>
+                   min="0.5" max="4" step="0.1" value="2">
+            <p class="setting-help">How far the cursor moves for each pixel of finger movement.</p>
           </div>
 
           <div class="setting">
             <div class="setting-head">
-              <label class="setting-name" for="settings-deadzone">Dead zone</label>
-              <output id="settings-deadzone-value" class="setting-value" for="settings-deadzone">18%</output>
+              <label class="setting-name" for="settings-fine">Precision speed</label>
+              <output id="settings-fine-value" class="setting-value" for="settings-fine">25%</output>
             </div>
-            <input id="settings-deadzone" class="setting-range" type="range"
-                   min="5" max="40" step="1" value="18">
-            <p class="setting-help">How far you must push the stick before the cursor starts moving.</p>
+            <input id="settings-fine" class="setting-range" type="range"
+                   min="10" max="100" step="5" value="25">
+            <p class="setting-help">Speed used while the Precision toggle is on.</p>
           </div>
 
-          <p class="note">Speed is constant past the dead zone.</p>
+          <p class="note">Drag on the pad to move the cursor. Tap to click, press and hold to drag, two fingers to scroll.</p>
         </div>
 
         <h2 class="section-title">Mirror</h2>
