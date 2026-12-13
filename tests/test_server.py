@@ -125,6 +125,23 @@ class TestConfig(unittest.TestCase):
             else:
                 os.environ["MANDO_TOKEN"] = previous
 
+    def test_reads_config_with_byte_order_mark(self):
+        # Notepad and PowerShell 5 save JSON with a BOM; the app must survive it.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"token": "bom-token"}).encode("utf-8"))
+            cfg = server.load_config(path)
+            self.assertEqual(cfg["token"], "bom-token")
+
+    def test_machine_name_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"machine_name": "SALON-PC"}), encoding="utf-8")
+            cfg = server.load_config(path)
+            state = server.PowerState()
+            status = server.full_status(cfg, state)
+            self.assertEqual(status["machine"], "SALON-PC")
+
 
 class TestHttp(unittest.TestCase):
     def setUp(self):
@@ -903,7 +920,7 @@ class TestUpdateChecker(unittest.TestCase):
 
 class TestUpdateApi(unittest.TestCase):
     def setUp(self) -> None:
-        self.release = FakeRelease("v1.15.0")
+        self.release = FakeRelease("v1.99.0")
         self.server = RunningServer(check_updates=True)
         self.server.srv.updates = updates.UpdateChecker(
             self.server.srv.updates.current, fetcher=fake_fetcher(self.release))
@@ -920,7 +937,7 @@ class TestUpdateApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
         self.assertTrue(data["available"])
-        self.assertEqual(data["latest"], "1.15.0")
+        self.assertEqual(data["latest"], "1.99.0")
         self.assertEqual(data["current"], server.VERSION)
         self.assertEqual(data["url"], "https://example.test/release")
 
@@ -1080,6 +1097,44 @@ class TestPushWatcher(unittest.TestCase):
         watcher = updates.PushWatcher(lambda m: None, enabled=False)
         watcher.start()
         self.assertIsNone(watcher._thread)
+
+
+class TestGuiShow(unittest.TestCase):
+    """POST /api/gui/show is how a second launch raises the existing window."""
+
+    def setUp(self):
+        self.s = RunningServer()
+
+    def tearDown(self):
+        self.s.stop()
+
+    def test_loopback_helper(self):
+        for ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            self.assertTrue(server.is_loopback(ip))
+        for ip in ("192.168.1.5", "::ffff:192.168.1.5", "10.0.0.1", "?"):
+            self.assertFalse(server.is_loopback(ip))
+
+    def test_show_without_window_returns_409(self):
+        status, content, _ = self.s.request("POST", "/api/gui/show",
+                                            body={}, token=None)
+        self.assertEqual(status, 409)
+        self.assertFalse(json.loads(content)["ok"])
+
+    def test_show_needs_no_token_and_calls_hook(self):
+        calls: list[bool] = []
+        self.s.srv.gui_show_request = lambda: calls.append(True)
+        try:
+            status, content, _ = self.s.request("POST", "/api/gui/show",
+                                                body={}, token=None)
+        finally:
+            self.s.srv.gui_show_request = None
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(content)["ok"])
+        self.assertEqual(calls, [True])
+
+    def test_show_is_post_only(self):
+        status, _, _ = self.s.request("GET", "/api/gui/show")
+        self.assertEqual(status, 404)
 
 
 if __name__ == "__main__":

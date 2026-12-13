@@ -40,7 +40,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.14"
+VERSION = "1.15"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -236,6 +236,11 @@ def local_ip() -> str:
             return "127.0.0.1"
 
 
+def is_loopback(ip: str) -> bool:
+    """True when a client address belongs to this machine."""
+    return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
 def access_url(cfg: dict, port: int) -> str:
     """Link the phone should open: public_url when configured, otherwise the local IP."""
     public = str(cfg.get("public_url") or "").strip()
@@ -285,6 +290,7 @@ def default_config() -> dict:
         "requests_per_minute": 600,
         "apps": default_apps(),
         "allowed_domains": [],
+        "machine_name": "",
         "public_url": "",
         "stream_width": 1280,
         "stream_quality": 70,
@@ -302,7 +308,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     cfg = default_config()
     if path.is_file():
         try:
-            saved = json.loads(path.read_text(encoding="utf-8"))
+            saved = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(saved, dict):
                 cfg.update(saved)
         except (OSError, json.JSONDecodeError) as exc:
@@ -497,7 +503,7 @@ def full_status(cfg: dict, power_state: "PowerState",
     data = {
         "ok": True,
         "version": VERSION,
-        "machine": socket.gethostname(),
+        "machine": cfg.get("machine_name") or socket.gethostname(),
         "user": os.environ.get("USERNAME") or (os.getlogin() if hasattr(os, "getlogin") else ""),
         "time": now_iso(),
         "uptime_s": uptime_seconds(),
@@ -1393,6 +1399,9 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
     def _client_ip(self) -> str:
         return self.client_address[0] if self.client_address else "?"
 
+    def _is_local(self) -> bool:
+        return is_loopback(self._client_ip())
+
     def _query(self) -> dict:
         parts = urllib.parse.urlsplit(self.path)
         return {k: v[-1] for k, v in urllib.parse.parse_qs(parts.query).items()}
@@ -1506,9 +1515,30 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
             AUDIT.record(self._client_ip(), "GET " + path, False, repr(exc))
             self._error(500, "internal server error")
 
+    # -- desktop window -----------------------------------------------------
+    def _handle_gui_show(self) -> None:
+        """Raise the desktop window of a running instance (localhost only).
+
+        A second launch of the app calls this so the Start menu brings back a
+        window that was closed; it needs no token because it cannot do anything
+        but show a window, and only this machine may call it.
+        """
+        if not self._is_local():
+            self._error(403, "only this PC can open the window")
+            return
+        request_show = getattr(self.server, "gui_show_request", None)
+        if request_show is None:
+            self._error(409, "this instance has no window (started in console mode)")
+            return
+        request_show()
+        self._json(200, {"ok": True})
+
     # -- POST ---------------------------------------------------------------
     def do_POST(self) -> None:
         path = self._path()
+        if path == "/api/gui/show":
+            self._handle_gui_show()
+            return
         if not self._authorized(path):
             return
         if path != "/api/action":
@@ -1593,6 +1623,38 @@ def create_server(cfg: dict, host: str | None = None, port: int | None = None) -
     )
 
 
+def _import_gui():
+    try:
+        import gui  # noqa: PLC0415 - imported only when the window is used
+        return gui
+    except ImportError as exc:  # pragma: no cover - environment dependent
+        print(f"[warn] the desktop window is not available ({exc}); using the console")
+        return None
+
+
+def _start_alerts(server: PhonemoteServer, quiet: bool = False) -> None:
+    """Start the update warnings (best effort, never fatal)."""
+    if not server.cfg.get("check_updates", True):
+        return
+
+    def announce_update() -> None:
+        server.updates.check()
+        info = server.updates.snapshot()
+        if info["available"] and info["latest"]:
+            print(f"  Update available: v{info['latest']} "
+                  f"(you have v{VERSION}) -> {info['url'] or 'see the Releases page'}")
+            print()
+
+    threading.Thread(target=announce_update, daemon=True).start()
+    if server.push.enabled:
+        server.push.start()
+        if not quiet:
+            print(f"  Update alerts: subscribed to {server.push.url}")
+            print("  (the release workflow publishes there; if the broker is "
+                  "unreachable, the GitHub feed is read every 15 min)")
+            print()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Phonemote: PC remote control")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
@@ -1600,6 +1662,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true",
                         help="do not run real actions (testing)")
+    parser.add_argument("--gui", action="store_true",
+                        help="open the desktop window (default in the Windows app)")
+    parser.add_argument("--console", action="store_true",
+                        help="use the console interface instead of the window")
+    parser.add_argument("--background", action="store_true",
+                        help="start with the window hidden (used at sign-in)")
     parser.add_argument("--hide-console", action="store_true",
                         help=argparse.SUPPRESS)  # used by the Windows installer at logon
     args = parser.parse_args(argv)
@@ -1607,27 +1675,71 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         os.environ["MANDO_DRY_RUN"] = "1"
 
-    if getattr(args, "hide_console", False) and IS_WINDOWS:
+    cfg = load_config(args.config)
+    # The Windows app opens the window; the source folder keeps the console
+    # (developers and start.bat); --gui / --console force either one.
+    gui_mode = bool(args.gui or args.background or (FROZEN and not args.console))
+
+    if (args.hide_console or gui_mode) and IS_WINDOWS:
         try:
             ctypes.windll.user32.ShowWindow(
                 ctypes.windll.kernel32.GetConsoleWindow(), 0)
         except (AttributeError, OSError):
             pass
 
-    cfg = load_config(args.config)
-
     if not STATIC_DIR.is_dir():
         print(f"[warn] folder {STATIC_DIR} does not exist; the UI will not be available")
+
+    gui = _import_gui() if gui_mode else None
+    if gui is None:
+        gui_mode = False
+
+    if gui is not None:
+        # Windows allows a second bind on the same port (SO_REUSEADDR), so ask
+        # an already running instance first: launching the app again should
+        # only bring its window back.
+        state = gui.request_show(int(args.port or cfg.get("port", 8765)))
+        if state == "shown":
+            return 0
+        if state == "console":
+            print("Phonemote is already running in a console window.")
+            print("Close that window before opening the desktop window.")
+            return 0
 
     try:
         server = create_server(cfg, args.host, args.port)
     except OSError as exc:
+        if gui is not None:
+            # A second launch of the app should just bring back the window.
+            desired_port = int(args.port or cfg.get("port", 8765))
+            state = gui.request_show(desired_port)
+            if state == "shown":
+                return 0
+            if state == "console":
+                print("Phonemote is already running in a console window.")
+                print("Close that window before opening the desktop window.")
+                return 0
         print(f"[error] could not listen on {args.host or cfg.get('host')}:"
               f"{args.port or cfg.get('port')} -> {exc}")
         print("        the port may be in use; change 'port' in config.json")
         return 1
 
     port = server.server_address[1]
+
+    if gui_mode and gui is not None:
+        # The server runs in the background; the window owns the main thread.
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        _start_alerts(server, quiet=True)
+        try:
+            return gui.run(server, cfg, port, VERSION, background=args.background)
+        finally:
+            server.push.stop()
+            try:
+                server.shutdown()
+            except Exception:  # noqa: BLE001 - already stopped
+                pass
+            server.server_close()
+
     token = cfg.get("token")
     phone_url = access_url(cfg, port)
     print()
@@ -1649,22 +1761,7 @@ def main(argv: list[str] | None = None) -> int:
     print("  CTRL+C to stop.")
     print()
 
-    if cfg.get("check_updates", True):
-        def announce_update() -> None:
-            server.updates.check()
-            info = server.updates.snapshot()
-            if info["available"] and info["latest"]:
-                print(f"  Update available: v{info['latest']} "
-                      f"(you have v{VERSION}) -> {info['url'] or 'see the Releases page'}")
-                print()
-        threading.Thread(target=announce_update, daemon=True).start()
-
-        if server.push.enabled:
-            server.push.start()
-            print(f"  Update alerts: subscribed to {server.push.url}")
-            print("  (the release workflow publishes there; if the broker is "
-                  "unreachable, the GitHub feed is read every 15 min)")
-            print()
+    _start_alerts(server)
 
     try:
         server.serve_forever()

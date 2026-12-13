@@ -43,6 +43,7 @@
     }
   ],
   "allowed_domains": [],
+  "machine_name": "",
   "public_url": "",
   "stream_width": 1280,
   "stream_quality": 70,

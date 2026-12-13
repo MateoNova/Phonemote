@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.14
+# Phonemote HTTP API — v1.15
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -13,14 +13,20 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   random token and default values).
 - Listens on `0.0.0.0:8765` by default (`host`, `port` in the config).
 - Optional auto-start: per-user scheduled task (`install-task.ps1`), no admin.
-- Command line: `--config PATH`, `--host`, `--port`, `--dry-run`.
-- On startup the console prints the access URL and an ASCII QR code. No browser is
-  opened automatically: the phone scans the QR (or opens the printed link).
+- Command line: `--config PATH`, `--host`, `--port`, `--dry-run`, plus the window
+  switches: `--gui` (default for the packaged .exe), `--console` (classic console
+  output with the ASCII QR code) and `--background` (start with the window hidden).
+- The packaged app opens a small desktop window with the phone link and a QR code
+  drawn at runtime. Closing the window only hides it: the server keeps running in
+  the background. Launching the app again from the Start menu shows the existing
+  window instead of starting a second copy: the running instance answers a local
+  `POST /api/gui/show` (Windows allows a second bind on the same port, so the app
+  probes `GET /api/health` before listening).
 - Update notifications (only when `check_updates` is true, the default):
   the server keeps ONE long-lived subscription open to a public ntfy-compatible
   broker (`notify_server`, default `https://ntfy.sh`; `notify_topic`, default
   `phonemote-releases`). The release workflow publishes a single short message
-  (`v1.14`) there, so running installs see the banner within seconds instead of
+  (`v1.15`) there, so running installs see the banner within seconds instead of
   waiting for a periodic check. If the subscription cannot be established, the
   public GitHub release feed (`/releases.atom`, no API rate limit) is read at most
   every 15 minutes as a fallback. The "Check now" button still asks the GitHub
@@ -40,7 +46,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.14"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.15"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -60,7 +66,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.14",
+  "ok": true, "version": "1.15",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -93,8 +99,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.14", "latest": "1.14.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.14.0",
+  "ok": true, "enabled": true, "current": "1.15", "latest": "1.15.0",
+  "available": false, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.15.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }
@@ -218,7 +224,18 @@ piles up.
   `width/height/viewBox` and a 4-module white border.
 - At startup `server.py` prints the phone URL and the QR code in ASCII to the
   console (if the console cannot draw it, a warning is shown and the browser QR
-  card is used instead).
+  card is used instead). The packaged app shows the same link and QR in its desktop
+  window; the console-mode installs keep the ASCII output.
+
+## POST /api/gui/show → 200 JSON (local only)
+
+- Brings an already running window back to the screen. Used when the user launches
+  the app again from the Start menu while it is running hidden.
+- No token required, but only accepted from this machine (loopback address);
+  otherwise 403 `{"ok": false, "error": "local requests only", "code": 403}`.
+- When the running instance was started in console mode (no window):
+  409 `{"ok": false, "error": "this instance has no window", "code": 409}`.
+- Response: `{"ok": true}`.
 
 ## Project files
 
@@ -227,6 +244,7 @@ phonemote/
   server.py              # backend
   qr.py                  # pure-Python QR generator
   updates.py             # release feed + ntfy push notifications (stdlib)
+  gui.py                 # small tkinter desktop window (link + QR); stdlib only
   config.example.json    # sample configuration (no secrets)
   static/                # phone UI (html, css, js, manifest, icons)
   assets/                # logo and app icons
