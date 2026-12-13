@@ -1,41 +1,61 @@
 # Updating Phonemote
 
-Phonemote checks the public GitHub Releases page and tells you when a newer version is available.
-This page explains the whole path (tag → release → the app notices → you update), how to update each
-build, and what to do when something goes wrong.
+Phonemote learns about new releases in seconds through a push notification from a public
+[ntfy](https://ntfy.sh) topic, with the public GitHub release feed as a fallback. This page explains
+the whole chain (config → release workflow → broker → your PC → banner), how to update each build, and
+what to do when something goes wrong.
 
-## How the check works
+## How updates work
 
-1. When the server starts and `check_updates` is true (the default), the update checker in
-   `updates.py` sends **one** unauthenticated HTTPS request to
-   `https://api.github.com/repos/MateoNova/Phonemote/releases/latest` (the repository is set by
-   `update_repo` in `config.json`).
-2. It compares the release tag (`v1.13.0` → `1.13.0`) with the running version using a numeric
-   comparison, so `1.13` is newer than `1.12` and `1.13.0` equals `1.13`.
-3. The result is cached in memory for **one hour**; a failed request is retried after **five
-   minutes**. `?force=1` on the API skips the cache (the **Check for updates** button uses it).
-4. The result reaches the web app through `GET /api/update` (token required). `/api/status` also
-   carries an `update_available` boolean so the banner can appear without an extra request.
-5. If a newer release exists at startup, the console prints
-   `Update available: vX.Y (you have v1.13) -> <release url>`.
+### The chain, end to end
 
-Nothing else leaves the PC. The request carries no token, no machine name, no user name and no usage
-data; GitHub only sees the request from your IP, exactly like opening a GitHub page in a browser.
-Nothing is written to disk: the result lives in memory and disappears when the server stops.
+1. **Configuration** (`config.json`): `check_updates: true` (the default) turns updates on,
+   `notify_push: true` (the default) keeps one long-lived subscription to the notification broker,
+   `notify_server` is the broker (`https://ntfy.sh` by default), `notify_topic` is the topic
+   (`phonemote-releases` by default) and `update_repo` is the GitHub repository whose releases are
+   followed (`MateoNova/Phonemote` by default).
+2. **Publishing**: the release workflow (`.github/workflows/release.yml`) runs on every `v*` tag,
+   publishes the GitHub release, and then posts one short message to the topic: the version tag, for
+   example `v1.14`. Two repository variables control that step: `NOTIFY_TOPIC` (topic name, default
+   `phonemote-releases`) and `NOTIFY_PUSH` (set it to `false` to skip the publish step entirely).
+3. **Subscription**: every running install keeps exactly one long-lived HTTPS subscription open to
+   `https://ntfy.sh/phonemote-releases/sse`. The console prints
+   `Update alerts: subscribed to ...` when it starts. If the connection drops, the app reconnects
+   forever with a backoff capped at 5 minutes; it does not poll.
+4. **On a message**: the tag in the push is only a hint. The server re-reads the public release feed
+   `https://github.com/MateoNova/Phonemote/releases.atom` (feeds have no API rate limit), confirms the
+   tag, updates `update_available` and the web app shows the banner within seconds.
+5. **Fallback**: if the broker cannot be reached (blocked network, broker down), the feed is read at
+   most every **15 minutes**, so the banner still appears without the push.
+6. **Manual check**: **Check for updates** in Settings asks the GitHub REST API (with the usual cache
+   and fallback to the feed). Opening Settings refreshes the card the same way.
+
+### What is sent, and what is not
+
+Only two kinds of traffic leave the PC:
+
+- The subscription to the notification broker (a plain HTTPS request that reveals your IP to the
+  broker, exactly like opening its web page).
+- The unauthenticated GitHub API/feed requests (GitHub sees the request from your IP, like any web
+  page visit).
+
+No token, machine name, user name, app list or usage data is ever sent. The snapshot (latest version,
+release URL, date) lives in memory and disappears when the server stops; nothing is written to disk.
 
 ## What you see
 
 - **Banner**: a slim **Update available: vX.Y** strip under the header on every tab, with a
   **Download** link and a × button. Dismissing it stores that version in `localStorage`
   (`mando_update_dismissed`); the same version will not appear again, but a newer one will.
-- **Settings > Updates**: `Phonemote v1.13 on YOUR-PC`, a **Check for updates** button with a
+- **Settings > Updates**: `Phonemote v1.14 on YOUR-PC`, a **Check for updates** button with a
   **Checking…** state, and the result:
-  - `You're up to date (v1.13).`
-  - `Update available: v1.13.0` with **Download** and "Download and replace your copy to update."
+  - `You're up to date (v1.14).`
+  - `Update available: v1.14.0` with **Download** and "Download and replace your copy to update."
   - `Could not check for updates right now.` (the button becomes **Try again**)
   - `Update checks are turned off on the PC.` when `check_updates` is false
   - `Last checked 21:04` when the server has checked at least once.
-- **Console**: the `Update available` line described above.
+- **Console**: at startup, `Update available: vX.Y (you have v1.14) -> <release url>` when a newer
+  release is known, and the subscription line mentioned above.
 
 A 401, a 404 (older server) or being offline makes the app stay quiet and never breaks the page.
 
@@ -82,9 +102,10 @@ files is enough. After a large version jump, run the task once manually to confi
 - **No Internet or GitHub blocked**: check the browser can open
   `https://github.com/MateoNova/Phonemote/releases`; company networks and some countries block GitHub.
   Try another network or download the source zip from the same page on a phone and transfer it.
-- **GitHub API rate limit**: the unauthenticated API allows 60 requests per hour per IP. A shared or
-  tunneled IP can hit it; the app then shows `Could not check for updates right now.` The release page
-  itself still works, so open it manually.
+- **GitHub API rate limit**: only the manual check uses the REST API, which allows 60 requests per
+  hour per IP. A shared or tunneled IP can hit it; the app then shows `Could not check for updates
+  right now.` while the push and the feed fallback keep working. Open the release page manually if you
+  need the download.
 - **Link opens but the file 404s**: the release may be a draft or have been deleted. Go to the
   Releases page, check the tags, and prefer the newest non-draft release; the source zip is always
   available there.
@@ -93,23 +114,52 @@ files is enough. After a large version jump, run the task once manually to confi
 - **The banner shows a version you already have**: reload the page; the app compares the running
   version with the latest release and hides stale banners.
 
-## Disable the check or point it elsewhere
+## Disable updates, change the broker or follow a fork
 
-- **Disable**: set `"check_updates": false` in `config.json` and restart. The console no longer
-  checks, `/api/update` returns `enabled: false`, and Settings shows
+- **Disable only the push subscription**: set `"notify_push": false`. The app no longer subscribes to
+  the broker; the feed fallback (every 15 minutes) and the manual button keep working.
+- **Disable updates completely**: set `"check_updates": false` and restart. No subscription, no feed
+  reads, `/api/update` returns `enabled: false`, and Settings shows
   `Update checks are turned off on the PC.`
+- **Self-host ntfy**: run [ntfy](https://docs.ntfy.sh/) yourself and set `"notify_server"` to its base
+  URL (for example `https://ntfy.example.com`) and `"notify_topic"` to your topic. The broker must
+  serve the JSON stream at `<server>/<topic>/sse` and publish messages as
+  `{"event": "message", "message": "vX.Y"}`. If you publish your own releases, set the same topic in
+  the `NOTIFY_TOPIC` repository variable.
 - **Follow a fork**: set `"update_repo": "your-name/your-repo"`. The repository must be public and
-  publish GitHub Releases with numeric tags like `v1.13.0`.
-- **Offline mirror or tests**: set the `MANDO_UPDATE_URL` environment variable to any URL that
-  returns a GitHub-like release JSON (`tag_name`, `html_url`, `published_at`). This overrides the API
-  URL for that run and is meant for testing, not for normal use.
+  publish GitHub Releases with numeric tags like `v1.14.0`.
+- **Offline mirror or tests**: `MANDO_UPDATE_URL` overrides the REST API URL and
+  `MANDO_UPDATE_FEED_URL` overrides the release feed URL for that run. The feed must return Atom XML
+  with versioned entry titles. These are meant for testing, not for normal use.
+
+## What happens without a connection
+
+- **Offline / GitHub blocked**: the push cannot connect, the feed read fails and the app keeps the
+  last known snapshot (or none). Nothing breaks and no data is lost; the banner appears once a check
+  succeeds again. The manual button shows `Could not check for updates right now.`
+- **Broker blocked but GitHub reachable**: the push subscription keeps failing (retrying with
+  backoff), and the feed fallback covers you within 15 minutes.
+- **PC asleep or server stopped**: no subscription is open and no feed is read; the app catches up
+  at the next start.
+
+## Forcing a check
+
+- **From the phone**: open **Settings > Updates** and tap **Check for updates**. That calls
+  `GET /api/update?t=TOKEN&force=1`, which skips the one-hour cache and asks the GitHub REST API.
+- **From a terminal**: `curl "http://127.0.0.1:8765/api/update?t=TOKEN&force=1"` (replace `TOKEN`
+  with the value from `config.json`).
+- **Without waiting for a release**: the push is only a hint; the authoritative data comes from the
+  GitHub release feed/API, so a manual check always reflects the latest published release.
 
 ## Security notes
 
-- Only use builds from `github.com/MateoNova/Phonemote/releases`. The update check reads the
+- Only use builds from `github.com/MateoNova/Phonemote/releases`. The update check follows the
   repository in `update_repo`; if you changed it, make sure you trust that repository.
 - The check does not download or run anything automatically: it only reports and links. You decide
   when to download and replace the files.
-- The token never leaves the PC for updates: the request is to GitHub only, and the app fetches
-  `/api/update` from your own server, not from GitHub directly.
+- The token never leaves the PC for updates: the app fetches `/api/update` from your own server, and
+  the GitHub requests are unauthenticated.
+- The ntfy topic is public: anyone who knows its name can subscribe or publish to it. Messages carry
+  only a version tag, so do not put secrets there. A forged message cannot fake an update: the app
+  re-reads the official GitHub feed before showing anything.
 - Keep `config.json` out of repositories and chats; it contains the token that controls the PC.

@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.13](https://img.shields.io/badge/API-v1.13-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.14](https://img.shields.io/badge/API-v1.14-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -16,7 +16,7 @@ the mouse with a laptop-style touchpad, click with emoji buttons and drag the sc
 continuous scrolling (like dragging the browser scrollbar), and **see the PC screen live**
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 Everything stays on your local network (or goes through a private tunnel). This documentation covers
-API version **1.13**.
+API version **1.14**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -142,6 +142,7 @@ on that browser. If you open that screen from the PC itself, it also shows the p
 | `MANDO_PUBLIC_URL` | Overrides `public_url` from `config.json` for that run. |
 | `MANDO_DRY_RUN=1` | Runs no real actions: answers `[dry-run] <action>`. Handy for testing. |
 | `MANDO_UPDATE_URL` | Overrides the GitHub Releases API URL used by the update check (tests and offline mirrors). |
+| `MANDO_UPDATE_FEED_URL` | Overrides the public GitHub release feed URL used by the push event and the fallback check (tests and self-hosted mirrors). |
 
 > [!NOTE]
 > The `MANDO_*` names are kept for backward compatibility with earlier releases; they configure
@@ -164,22 +165,34 @@ prints `Phonemote vX.Y`) with the tag.
 
 ### Update check
 
-Phonemote checks the public GitHub Releases page once at startup and tells you when a newer version
-exists. There is nothing to sign up for:
+Phonemote notices new releases in seconds, without polling and without an account:
 
-- The console prints `Update available: vX.Y (you have v1.13) -> <release url>` when a newer release is
-  found.
+- When a release is tagged, the release workflow publishes a short message (the version tag) to a
+  public [ntfy](https://ntfy.sh) topic.
+- Every running install keeps **one** long-lived subscription open to that topic. On a message it
+  re-reads the public GitHub release feed, so the banner appears within seconds.
+- If the broker cannot be reached, the app reads the public releases feed at most every **15
+  minutes** as a fallback (feeds have no API rate limit).
+- The **Check for updates** button (and opening Settings) still asks the GitHub REST API directly;
+  that path also falls back to the feed when the API is unavailable.
+
+What you see:
+
+- The console prints `Update available: vX.Y (you have v1.14) -> <release url>` when a check finds a
+  newer release.
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.13).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.14).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
-Under the hood the check is one unauthenticated HTTPS `GET` to
-`https://api.github.com/repos/MateoNova/Phonemote/releases/latest`. It sends no machine name, no token
-and no usage data: GitHub only sees the request from your IP, like any web page visit. The answer is
-cached in memory for one hour (a failed request is retried after five minutes) and nothing is written
-to disk. To turn it off, set `"check_updates": false` in `config.json`; to follow a fork, set
+The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
+request that reveals your IP to the broker, like opening its web page) and the unauthenticated GitHub
+API/feed requests (GitHub sees the same). No token, machine name or usage data is ever sent, and
+results live in memory only. To disable the push subscription, set `"notify_push": false`; to disable
+updates completely, set `"check_updates": false`. To use your own broker, self-host
+[ntfy](https://docs.ntfy.sh/) and point `"notify_server"` at it (and `"notify_topic"`, which must
+match the `NOTIFY_TOPIC` repository variable the workflow publishes to). To follow a fork, set
 `"update_repo": "your-name/your-repo"`.
 
 ### Updating
@@ -342,7 +355,7 @@ changes restart the live stream.
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.12 on YOUR-PC` from `/api/status`, asks the PC to check GitHub for the latest release (the button forces a fresh check; opening Settings also refreshes it), shows whether a newer release exists with a Download link, and the time of the last check. The same result drives the **Update available** banner at the top of every tab. |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.14 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab. |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -374,6 +387,9 @@ It is created on first run. Main fields:
 | `allowed_domains` | list | Domains that `open_url` may open; empty = any http/https. |
 | `check_updates` | `true` | Check the latest GitHub release at startup and let the UI use `GET /api/update`. `false` disables the check. |
 | `update_repo` | `MateoNova/Phonemote` | GitHub repository (`owner/name`) whose latest release is compared with the running version. |
+| `notify_push` | `true` | Keep a long-lived ntfy subscription open so new releases show up in seconds. `false` disables push and leaves the feed fallback and the manual button. |
+| `notify_server` | `https://ntfy.sh` | ntfy-compatible broker to subscribe to. Point it at your own instance to self-host. |
+| `notify_topic` | `phonemote-releases` | Topic the release workflow publishes to. Must match the repository variable `NOTIFY_TOPIC` when self-hosting or forking. |
 
 `config.example.json` is the safe template: every field, with a placeholder token and no real
 secrets. Copy it to `config.json` or let the server create that file. `config.json` holds your token:
@@ -516,12 +532,12 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.13"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.12`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.14"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.14`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.12","latest":"1.13.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","error":null}`. Requires a token. The answer is cached for one hour; `?force=1` asks GitHub again (this is what the Settings button uses). `enabled` is false when `check_updates` is off. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.14","latest":"1.14.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. |
 
 Screenshots are cached for 1 second at most; stream frames are not cached (`no-store`). Neither
@@ -601,7 +617,7 @@ http://127.0.0.1:8765/api/qr?t=TOKEN
 phonemote/
   server.py            HTTP backend + API
   qr.py                QR generator (pure Python, no dependencies)
-  updates.py           GitHub Releases update check (stdlib urllib, no dependencies)
+  updates.py           GitHub Releases update check + ntfy push notifications (stdlib urllib)
   config.example.json  template with every field (placeholder token, no real secrets)
   config.json          your settings and token (git-ignored, created on first run)
   static/              web UI (index.html, app.css, app.js, manifest, icon)
@@ -609,7 +625,7 @@ phonemote/
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.13
+  CONTRACT.md          API contract v1.14
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md

@@ -226,19 +226,21 @@ piles up.
 phonemote/
   server.py              # backend
   qr.py                  # pure-Python QR generator
-  updates.py             # GitHub Releases update check (stdlib urllib)
+  updates.py             # release feed + ntfy push notifications (stdlib)
   config.example.json    # sample configuration (no secrets)
-  static/index.html      # web UI
-  static/app.css         # web UI
-  static/app.js          # web UI
-  static/manifest.webmanifest
-  static/icon.svg
+  static/                # phone UI (html, css, js, manifest, icons)
+  assets/                # logo and app icons
   tests/test_server.py   # unit + HTTP tests
-  start.bat              # starts the server and opens the browser link
+  start.bat              # console start (prints the phone link and a QR code)
   install-task.ps1       # optional auto-start at logon
+  build_windows.ps1      # builds the exe and the installer locally
+  installer.iss          # Inno Setup script for the installer
   README.md              # user guide
+  CONTRACT.md            # this API contract
   docs/REMOTE-ACCESS.md  # access from outside the network
   docs/REMOTE-POWER-ON.md# remote power-on
+  docs/UPDATING.md       # how updates reach installed copies
+  docs/SIGNING.md        # optional code signing
   screenshots/           # phone screenshots used by the README
 ```
 
