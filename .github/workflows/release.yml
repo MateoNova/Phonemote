@@ -40,36 +40,30 @@ jobs:
       - name: Run the test suite
         run: py -3.12 -m unittest discover -s tests -v
 
-      - name: Sign the binaries
-        # Optional: set the WINDOWS_CERTIFICATE_BASE64 and
-        # WINDOWS_CERTIFICATE_PASSWORD repository secrets to sign releases.
-        # Without them the binaries are published unsigned (Windows SmartScreen
-        # still asks for confirmation on the first run).
-        if: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
+      - name: Sign the binaries (optional)
+        # Set the WINDOWS_CERTIFICATE_BASE64 and WINDOWS_CERTIFICATE_PASSWORD
+        # repository secrets to sign the release. Without them this step does
+        # nothing and the binaries are published unsigned.
         shell: pwsh
         env:
           CERT_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
           CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
+          if (-not $env:CERT_BASE64 -or -not $env:CERT_PASSWORD) {
+            Write-Host "No signing certificate configured: publishing unsigned binaries."
+            exit 0
+          }
           $pfx = Join-Path $env:RUNNER_TEMP "phonemote-signing.pfx"
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_BASE64))
           $files = @("dist/phonemote.exe") + @(Get-ChildItem "dist/PhonemoteSetup-*.exe" | ForEach-Object FullName)
           foreach ($file in $files) {
-            & signtool sign /f $pfx /p $CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 $file
+            & signtool sign /f $pfx /p $env:CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 $file
             if ($LASTEXITCODE -ne 0) { throw "signtool failed on $file" }
-            Write-Host "signed $file"
-          }
-          Remove-Item $pfx -Force
-
-      - name: Verify the signature
-        if: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 != '' && secrets.WINDOWS_CERTIFICATE_PASSWORD != '' }}
-        shell: pwsh
-        run: |
-          foreach ($file in @("dist/phonemote.exe") + @(Get-ChildItem "dist/PhonemoteSetup-*.exe" | ForEach-Object FullName)) {
             $status = (Get-AuthenticodeSignature $file).Status
-            Write-Host "$file -> $status"
+            Write-Host "signed $file -> $status"
             if ($status -ne "Valid") { throw "invalid signature on $file" }
           }
+          Remove-Item $pfx -Force
 
       - name: Publish the GitHub release
         uses: softprops/action-gh-release@v2
