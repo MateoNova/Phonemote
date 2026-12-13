@@ -2,7 +2,8 @@
 
 The server listens on port 8765 of the PC. At home the local IP is enough; outside your home you have
 to "reach" that IP somehow. These are the options, ordered from best to worst for this case, with
-exact steps on Windows and their risks.
+exact steps on Windows and their risks. Updating Phonemote does not change any of this: the update
+check only contacts GitHub, and the access methods below keep working after an update.
 
 > Phonemote has no HTTPS of its own: traffic goes over HTTP with the token in the URL or in the `X-Token`
 > header. That is why, outside the LAN, you should use an encrypted tunnel or a VPN. Never expose the

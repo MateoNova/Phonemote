@@ -3,7 +3,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.11](https://img.shields.io/badge/API-v1.11-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.12](https://img.shields.io/badge/API-v1.12-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -12,7 +12,7 @@ the mouse with a laptop-style touchpad, click with emoji buttons and drag the sc
 continuous scrolling (like dragging the browser scrollbar), and **see the PC screen live**
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 Everything stays on your local network (or goes through a private tunnel). This documentation covers
-API version **1.11**.
+API version **1.12**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -22,6 +22,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 - [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
+- [Install and update](#install-and-update)
 - [Using the web app](#using-the-web-app)
 - [Your phone as a remote](#your-phone-as-a-remote)
 - [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone)
@@ -70,6 +71,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Remote tab (touchpad, interactive cursor map, mouse buttons and vertical scroll bar) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
 | Settings tab | ![Settings tab](screenshots/phone-settings.png) |
+| Settings tab: update check | ![Settings tab: update check](screenshots/phone-settings-updates.png) |
 | Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
 | Mirror keyboard | ![Mirror keyboard](screenshots/phone-mirror-keyboard.png) |
 | Access QR code | ![Access QR code](screenshots/phone-qr.png) |
@@ -135,10 +137,63 @@ on that browser. If you open that screen from the PC itself, it also shows the p
 | `MANDO_TOKEN` | Overrides the `token` from `config.json` for that run. |
 | `MANDO_PUBLIC_URL` | Overrides `public_url` from `config.json` for that run. |
 | `MANDO_DRY_RUN=1` | Runs no real actions: answers `[dry-run] <action>`. Handy for testing. |
+| `MANDO_UPDATE_URL` | Overrides the GitHub Releases API URL used by the update check (tests and offline mirrors). |
 
 > [!NOTE]
 > The `MANDO_*` names are kept for backward compatibility with earlier releases; they configure
 > Phonemote all the same.
+
+## Install and update
+
+Phonemote is published in three forms; pick the one that fits you. All of them run the same server and
+need no `pip install`.
+
+| Way to run | What you get |
+|---|---|
+| **From source** | Download or clone the repository and start `py -3.12 server.py`. This is the reference build and the one documented everywhere in this file. |
+| **Portable build** | `phonemote.exe` from the [Releases page](https://github.com/MateoNova/Phonemote/releases): double-click it, Python is not needed. |
+| **Installer** | A setup `.exe` release asset that installs Phonemote for the current user (no administrator) and adds a Start menu entry. |
+
+Every release is built automatically from a version tag, so the assets always match the source at that
+tag. The source tree remains the reference: if a build looks stale, compare its version (the console
+prints `Phonemote vX.Y`) with the tag.
+
+### Update check
+
+Phonemote checks the public GitHub Releases page once at startup and tells you when a newer version
+exists. There is nothing to sign up for:
+
+- The console prints `Update available: vX.Y (you have v1.12) -> <release url>` when a newer release is
+  found.
+- The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
+  **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
+- **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
+  result (`You're up to date (v1.12).`, `Update available: vX.Y` or `Could not check for updates right
+  now.`) and the time of the last check, plus the Download link when a newer release exists.
+
+Under the hood the check is one unauthenticated HTTPS `GET` to
+`https://api.github.com/repos/MateoNova/Phonemote/releases/latest`. It sends no machine name, no token
+and no usage data: GitHub only sees the request from your IP, like any web page visit. The answer is
+cached in memory for one hour (a failed request is retried after five minutes) and nothing is written
+to disk. To turn it off, set `"check_updates": false` in `config.json`; to follow a fork, set
+`"update_repo": "your-name/your-repo"`.
+
+### Updating
+
+- **From source**: download the new version (or `git pull`), stop the server and start it again.
+  `config.json`, your token and `mando.log` stay untouched.
+- **Portable build**: close Phonemote, download `phonemote.exe` from the release page and replace the
+  old file. Your `config.json` is separate from the download; keep using the same one.
+- **Installer**: run the new setup `.exe`; it installs over the previous version and keeps your
+  configuration and token.
+
+### Unsigned builds
+
+The `.exe` releases are not code-signed yet, so the first time Windows may show **Windows protected
+your PC** (SmartScreen): choose **More info > Run anyway**. That warning is expected until the project
+has a code-signing certificate. Only download builds from the official Releases page
+(`github.com/MateoNova/Phonemote/releases`); the full process, including what to do if a download
+fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
 ## Using the web app
 
@@ -283,8 +338,12 @@ changes restart the live stream.
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.12 on YOUR-PC` from `/api/status`, asks the PC to check GitHub for the latest release (the button forces a fresh check; opening Settings also refreshes it), shows whether a newer release exists with a Download link, and the time of the last check. The same result drives the **Update available** banner at the top of every tab. |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
+
+While a newer release exists, a slim **Update available: vX.Y** banner appears under the header on
+every tab. The × button hides it and remembers that version, so it only comes back for a newer one.
 
 The touchpad controls answer the most common complaint: if the cursor is hard to control, lower
 **Pointer speed** so it moves less for the same drag, or turn on 🎯 **Precision** for fine work and
@@ -309,6 +368,8 @@ It is created on first run. Main fields:
 | `public_url` | empty | URL encoded in the QR code and the card link when you use a tunnel, e.g. `https://my-pc.tailnet.ts.net/?t=TOKEN`. Empty = `http://LAN_IP:PORT/?t=TOKEN`. |
 | `apps` | list | Apps that can be opened, with `id`, `name`, `path` and `args`. |
 | `allowed_domains` | list | Domains that `open_url` may open; empty = any http/https. |
+| `check_updates` | `true` | Check the latest GitHub release at startup and let the UI use `GET /api/update`. `false` disables the check. |
+| `update_repo` | `MateoNova/Phonemote` | GitHub repository (`owner/name`) whose latest release is compared with the running version. |
 
 `config.example.json` is the safe template: every field, with a placeholder token and no real
 secrets. Copy it to `config.json` or let the server create that file. `config.json` holds your token:
@@ -451,11 +512,12 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.11"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, available actions and `version` (`1.11`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.12"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.12`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.12","latest":"1.13.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","error":null}`. Requires a token. The answer is cached for one hour; `?force=1` asks GitHub again (this is what the Settings button uses). `enabled` is false when `check_updates` is off. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. |
 
 Screenshots are cached for 1 second at most; stream frames are not cached (`no-store`). Neither
@@ -535,6 +597,7 @@ http://127.0.0.1:8765/api/qr?t=TOKEN
 phonemote/
   server.py            HTTP backend + API
   qr.py                QR generator (pure Python, no dependencies)
+  updates.py           GitHub Releases update check (stdlib urllib, no dependencies)
   config.example.json  template with every field (placeholder token, no real secrets)
   config.json          your settings and token (git-ignored, created on first run)
   static/              web UI (index.html, app.css, app.js, manifest, icon)
@@ -542,9 +605,10 @@ phonemote/
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.11
+  CONTRACT.md          API contract v1.12
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
+  docs/UPDATING.md
   screenshots/         UI screenshots
 ```
 
@@ -555,6 +619,7 @@ phonemote/
 | [`CONTRACT.md`](CONTRACT.md) | Full API contract: endpoints, parameters, validation, response shapes and error codes. |
 | [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) | Reaching the PC from outside your home: Tailscale, Cloudflare Tunnel, ngrok, firewall and security. |
 | [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md) | What is and isn't possible for turning the PC on remotely, and the alternatives (smart plug, Wake-on-LAN). |
+| [`docs/UPDATING.md`](docs/UPDATING.md) | How the update check works, how to update each build, and what to do when a download fails. |
 
 ## Contributing
 
