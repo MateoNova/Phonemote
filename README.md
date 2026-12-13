@@ -23,6 +23,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 - [Using the web app](#using-the-web-app)
 - [Your phone as a remote](#your-phone-as-a-remote)
 - [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone)
+- [Settings](#settings)
 - [Configuration (`config.json`)](#configuration-configjson)
 - [Security](#security)
 - [Automatic startup (optional)](#automatic-startup-optional)
@@ -41,6 +42,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | **Remote** | TV-remote layout: a centred joystick that moves the cursor at a constant speed in the direction you push it, plus emoji-only buttons — 👆 Left click, 🖱️ Right click, 👆👆 Double click, and a media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔉 Volume down, 🔊 Volume up, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel. |
 | **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
+| **Settings** | Per-device preferences, saved in this browser only: joystick **Cursor speed** and **Dead zone**, Mirror **Image quality** and **Image size**, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, QR code in the console and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
 | **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
 
@@ -65,6 +67,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Power tab | ![Power tab](screenshots/phone-power.png) |
 | Remote tab (TV-remote joystick and emoji buttons) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
+| Settings tab | ![Settings tab](screenshots/phone-settings.png) |
 | Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
 | Mirror keyboard | ![Mirror keyboard](screenshots/phone-mirror-keyboard.png) |
 | Access QR code | ![Access QR code](screenshots/phone-qr.png) |
@@ -137,7 +140,7 @@ on that browser. If you open that screen from the PC itself, it also shows the p
 
 ## Using the web app
 
-The UI is organized into four tabs:
+The UI is organized into five tabs:
 
 - **Power** (default tab): shut down, restart, sleep, lock, sign out and cancel a pending shutdown.
   Machine status sits below: battery and power, network and uptime. Destructive actions ask for
@@ -150,6 +153,9 @@ The UI is organized into four tabs:
 - **Mirror**: the PC screen live, with absolute tap and a floating keyboard. Details in
   [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone).
 - **Apps**: launches the apps from `config.json` and opens a URL in the PC browser.
+- **Settings** (gear icon, same bottom navigation): preferences for this phone — joystick **Cursor
+  speed** and **Dead zone**, Mirror **Image quality** and **Image size**, **Vibration**, **Keep the
+  screen on**, the connection summary and a reset to defaults. Details in [Settings](#settings).
 
 The **Keyboard** button is shared by the Remote and Mirror tabs: on Remote it is the **⌨ Keyboard**
 pill in the remote's bottom row; on Mirror it floats at the bottom-right. The header shows the machine
@@ -163,7 +169,8 @@ The **Remote** tab turns your phone into a TV-style remote for the PC:
 - **Joystick**: centred on the pad. Drag the stick in the direction you want the cursor to go: outside
   an 18% dead zone the cursor always moves at the same constant speed in that direction, so pushing
   further does not accelerate and diagonals are not faster. Tapping the stick does not click, so a
-  short brush never fires a click by accident.
+  short brush never fires a click by accident. These two values are defaults: if the cursor feels too
+  fast, too slow or too twitchy, tune **Cursor speed** and **Dead zone** in [Settings](#settings).
 - **Mouse buttons** (left cluster, emoji only): 👆 **Left click**, 🖱️ **Right click** and
   👆👆 **Double click** click at the cursor's position. Double click is two presses 50 ms apart, handy
   for opening files and folders. Every button has an English tooltip and screen-reader label.
@@ -222,10 +229,31 @@ no lag builds up because each frame is requested after the previous one has been
 - **Decent Wi-Fi**: the Mirror tab moves about 80 KB per frame at 1280x720 with JPEG (hundreds of KB/s
   during active use). On 4G or weak Wi-Fi, lower the width.
 - **Lower `width`/`quality`** if the network cannot keep up. The phone already does this on its own
-  when it detects slow cycles; you can also set the defaults in `config.json` (`stream_width`,
-  `stream_quality`).
+  when it detects slow cycles; you can also change the defaults in the Mirror controls of the
+  **Settings** tab (see [Settings](#settings)) or in `config.json` (`stream_width`, `stream_quality`).
 - **Limits**: 3600 mirror frames/minute per IP, one monitor at a time, and the stream only runs with
   the tab open. Past the limit the server answers 429.
+
+## Settings
+
+The **Settings** tab (gear icon, same bottom navigation) holds preferences for this phone only. They
+are stored in this browser (`localStorage`, key `mando_settings`, with the defaults shown below);
+reloads keep them and they do not affect the PC or other phones. Changes apply immediately, and the
+Mirror changes restart the live stream.
+
+| Group | Control | What it does |
+|---|---|---|
+| **Joystick** | **Cursor speed** (8-60 px/frame, default 26) | How many pixels the cursor moves per animation frame past the dead zone. The speed is constant: pushing further does not accelerate. |
+| | **Dead zone** (5-40 %, default 18 %) | How far you must push the stick before the cursor starts moving. A larger value forgives a shaky thumb. |
+| **Mirror** | **Image quality** (Low/Medium/High = 50/70/85, default Medium) | JPEG quality of each stream frame. |
+| | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
+| **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
+| | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
+| **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
+| **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
+
+The joystick controls answer the most common complaint: if the cursor is hard to control, lower
+**Cursor speed** so it moves less per frame and raise **Dead zone** so it needs a firmer push.
 
 ## Configuration (`config.json`)
 
@@ -366,10 +394,10 @@ closer to the router: the Mirror tab moves more data than the Remote tab.
 request a frame by hand: `http://127.0.0.1:8765/api/stream?t=TOKEN`. A 429 means you passed the 3600
 frames/minute; a 400 means checking `monitor` or `format`.
 
-**The Remote joystick is laggy or the cursor overshoots.** It sends many small requests; check that
-you are not going through a slow tunnel (Tailscale goes direct, Cloudflare/ngrok add a hop) and that
-the PC is not overloaded. The stick moves at a constant speed on purpose: for precise placement, use
-the Mirror tab.
+**The Remote joystick is laggy, too fast, too slow or the cursor overshoots.** It sends many small
+requests; check that you are not going through a slow tunnel (Tailscale goes direct, Cloudflare/ngrok
+add a hop) and that the PC is not overloaded. For speed and twitchiness, lower or raise **Cursor
+speed** and **Dead zone** in [Settings](#settings); for precise placement, use the Mirror tab.
 
 **The server does not start.** Run `py -3.12 server.py` in a console to see the real error, and check
 `mando.log`.
