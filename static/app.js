@@ -34,6 +34,10 @@ const SCROLL_HOLD_DELAY_MS = 140;   // press longer than this becomes a drag
 const SCROLL_TAP_MOVE_PX = 6;       // finger movement that turns a press into a drag
 const SCROLL_SPEED_FACTOR = { slow: 0.5, standard: 1, fast: 1.5 };
 
+// Update awareness: the dismissed banner version is remembered so the same
+// release does not nag again (a newer one does).
+const UPDATE_DISMISSED_KEY = 'mando_update_dismissed';
+
 // Settings defaults.
 const SETTINGS_DEFAULTS = {
   v: SETTINGS_VERSION,
@@ -92,6 +96,14 @@ let lastPointerWarning = 0;
 let qrSignature = '';
 let lastQrAttempt = 0;
 let qrHidden = false;
+
+// Update awareness (Settings card + global banner).
+let updateInfo = null;              // last /api/update payload
+let updateCheckedOnce = false;      // the Settings card was refreshed once
+let updateCardOpened = false;       // the Settings tab was opened at least once
+let updateRequestSeq = 0;           // ignores stale overlapping responses
+let updateBannerVersion = '';       // version shown in the banner right now
+let lastStatusUpdateFetch = 0;      // throttles status-driven update fetches
 
 // Pending pointer movement, shared by the touchpad and air mode.
 const pointerPending = { dx: 0, dy: 0 };
@@ -294,6 +306,11 @@ function init() {
   el.safeModeBanner = $('#safe-mode-banner');
   el.forgetToken = $('#forget-token');
 
+  el.updateBanner = $('#update-banner');
+  el.updateBannerVersion = $('#update-banner-version');
+  el.updateBannerLink = $('#update-banner-link');
+  el.updateBannerDismiss = $('#update-banner-dismiss');
+
   el.tabs = $$('.tab');
   el.views = $$('.view');
 
@@ -373,6 +390,13 @@ function init() {
   el.settingsCopy = $('#settings-copy');
   el.settingsForget = $('#settings-forget');
   el.settingsReset = $('#settings-reset');
+  el.settingsUpdateVersion = $('#settings-update-version');
+  el.settingsUpdateStatus = $('#settings-update-status');
+  el.settingsUpdateDetail = $('#settings-update-detail');
+  el.settingsUpdateDownload = $('#settings-update-download');
+  el.settingsUpdateChecked = $('#settings-update-checked');
+  el.settingsUpdateCheck = $('#settings-update-check');
+  el.settingsUpdateCheckLabel = $('#settings-update-check-label');
 
   el.toast = $('#toast');
 
@@ -417,6 +441,7 @@ function init() {
   initQrCard();
   initMirror();
   initSettings();
+  initUpdateCard();
 
   setTab('power');
 
@@ -611,7 +636,11 @@ function applyStatus(data) {
   el.settingsMachine.textContent =
     'This device is connected to ' + (data.machine || 'the PC') + '.';
   el.settingsVersion.textContent = 'Version: ' + (data.version || '—');
+  el.settingsUpdateVersion.textContent =
+    'Phonemote v' + (data.version || '—') +
+    (data.machine ? ' on ' + data.machine : '');
   renderSettingsLink();
+  syncUpdateBannerFromStatus(data);
 
   // Power and network.
   const power = data.power || {};
@@ -2998,6 +3027,215 @@ async function copyAccessLink() {
   }
 }
 
+/* ---------- Updates ---------- */
+
+/* Versions are numeric ("1.12" / "v1.13.0"); anything else compares as equal. */
+function versionParts(text) {
+  const match = String(text == null ? '' : text).trim().match(/^v?(\d+(?:\.\d+)*)$/i);
+  return match ? match[1].split('.').map(Number) : null;
+}
+
+function compareVersions(left, right) {
+  const a = versionParts(left);
+  const b = versionParts(right);
+  if (!a || !b) {
+    return 0;
+  }
+  const length = Math.max(a.length, b.length);
+  for (let i = 0; i < length; i += 1) {
+    const va = a[i] || 0;
+    const vb = b[i] || 0;
+    if (va !== vb) {
+      return va > vb ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+function cleanVersion(version) {
+  const text = String(version == null ? '' : version).trim();
+  if (!text) {
+    return '';
+  }
+  return /^v/i.test(text) ? text : 'v' + text;
+}
+
+function readDismissedUpdate() {
+  try {
+    return localStorage.getItem(UPDATE_DISMISSED_KEY) || '';
+  } catch (error) {
+    return '';
+  }
+}
+
+function isUpdateDismissed(version) {
+  return !!version && readDismissedUpdate() === version;
+}
+
+function rememberDismissedUpdate(version) {
+  try {
+    localStorage.setItem(UPDATE_DISMISSED_KEY, version);
+  } catch (error) {
+    /* Storage unavailable: the banner just comes back on reload. */
+  }
+}
+
+/* Slim banner under the header. Hidden if this exact version was dismissed. */
+function showUpdateBanner(version, url) {
+  const label = cleanVersion(version);
+  if (!label || !url || isUpdateDismissed(label)) {
+    hideUpdateBanner();
+    return;
+  }
+  updateBannerVersion = label;
+  el.updateBannerVersion.textContent = label;
+  el.updateBannerLink.href = url;
+  el.updateBanner.hidden = false;
+}
+
+function hideUpdateBanner() {
+  updateBannerVersion = '';
+  el.updateBanner.hidden = true;
+}
+
+function dismissUpdateBanner() {
+  if (updateBannerVersion) {
+    rememberDismissedUpdate(updateBannerVersion);
+  }
+  hideUpdateBanner();
+}
+
+/* /api/status only says "update_available"; fetch the (cached) details once
+   so the banner can show which version it is. Never more than once a minute. */
+function syncUpdateBannerFromStatus(data) {
+  if (data.update_available === true) {
+    if (updateInfo && updateInfo.available) {
+      showUpdateBanner(updateInfo.latest, updateInfo.url);
+      return;
+    }
+    if (Date.now() - lastStatusUpdateFetch > 60000) {
+      lastStatusUpdateFetch = Date.now();
+      refreshUpdates(false, true);
+    }
+    return;
+  }
+  // The PC no longer reports an update: a stale banner for an older release goes away.
+  if (updateInfo && updateInfo.available &&
+      compareVersions(data.version, updateInfo.latest) >= 0) {
+    updateInfo = null;
+    hideUpdateBanner();
+  }
+}
+
+function formatCheckedTime(iso) {
+  if (!iso) {
+    return '';
+  }
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) {
+    return '';
+  }
+  try {
+    return 'Last checked ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch (error) {
+    return '';
+  }
+}
+
+function setUpdateStatus(text, state) {
+  el.settingsUpdateStatus.textContent = text;
+  if (state) {
+    el.settingsUpdateStatus.dataset.state = state;
+  } else {
+    delete el.settingsUpdateStatus.dataset.state;
+  }
+}
+
+function setUpdateChecking(checking) {
+  el.settingsUpdateCheck.disabled = checking;
+  el.settingsUpdateCheckLabel.textContent = checking ? 'Checking…' : 'Check for updates';
+}
+
+function showUpdateDetail(url) {
+  if (!url) {
+    el.settingsUpdateDetail.hidden = true;
+    return;
+  }
+  el.settingsUpdateDownload.href = url;
+  el.settingsUpdateDetail.hidden = false;
+}
+
+/* Fills the Settings card from an /api/update payload. */
+function renderUpdateResult(data) {
+  const current = cleanVersion(data.current || (status && status.version));
+  const latest = cleanVersion(data.latest);
+  if (data.enabled === false) {
+    setUpdateStatus('Update checks are turned off on the PC.');
+    showUpdateDetail('');
+  } else if (data.available && latest && data.url) {
+    setUpdateStatus('Update available: ' + latest, 'available');
+    showUpdateDetail(data.url);
+    showUpdateBanner(latest, data.url);
+  } else if (data.error) {
+    setUpdateStatus('Could not check for updates right now.');
+    showUpdateDetail('');
+  } else {
+    setUpdateStatus("You're up to date" + (current ? ' (' + current + ')' : '') + '.');
+    showUpdateDetail('');
+  }
+  const checked = formatCheckedTime(data.checked_at);
+  el.settingsUpdateChecked.textContent = checked;
+  el.settingsUpdateChecked.hidden = !checked;
+}
+
+/* GET /api/update. quiet: no "Checking…" spinner (status poll / first open). */
+async function refreshUpdates(force, quiet) {
+  if (!token) {
+    return;
+  }
+  const sequence = ++updateRequestSeq;
+  if (!quiet) {
+    setUpdateChecking(true);
+  }
+  try {
+    const response = await apiRequest('/api/update' + (force ? '?force=1' : ''));
+    if (sequence !== updateRequestSeq) {
+      return;
+    }
+    if (response.status === 401) {
+      sessionExpired();
+      return;
+    }
+    const data = response.data;
+    if (response.offline || !data || data.ok !== true) {
+      // Endpoint missing/404, offline or server error: stay quiet and offer retry.
+      setUpdateStatus('Could not check for updates right now.');
+      showUpdateDetail('');
+      el.settingsUpdateCheck.disabled = false;
+      if (!quiet) {
+        el.settingsUpdateCheckLabel.textContent = 'Try again';
+      }
+      return;
+    }
+    updateInfo = data;
+    updateCheckedOnce = true;
+    renderUpdateResult(data);
+    setUpdateChecking(false);
+  } finally {
+    if (sequence !== updateRequestSeq) {
+      return;
+    }
+    el.settingsUpdateCheck.disabled = false;
+  }
+}
+
+function initUpdateCard() {
+  el.settingsUpdateCheck.addEventListener('click', () => refreshUpdates(true, false));
+  el.updateBannerDismiss.addEventListener('click', dismissUpdateBanner);
+  // Keep the label sane if a request was cut short by a tab/token change.
+  setUpdateChecking(false);
+}
+
 function initSettings() {
   applySettingsToControls();
   // Persist the sanitized values on first load so the defaults are explicit.
@@ -3153,6 +3391,12 @@ function setTab(name) {
     stopStream();
   }
   updateWakeLock();
+  // First time Settings is opened: refresh the Updates card with the cached
+  // (cheap) endpoint result, no GitHub round-trip.
+  if (name === 'settings' && !updateCardOpened) {
+    updateCardOpened = true;
+    refreshUpdates(false, true);
+  }
   window.scrollTo({ top: 0 });
 }
 

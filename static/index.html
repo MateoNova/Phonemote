@@ -115,6 +115,10 @@
       <circle cx="12" cy="12" r="3"/>
       <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
     </symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24">
+      <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/>
+      <path d="M20.5 4v5h-5"/>
+    </symbol>
   </svg>
 
   <!-- Access code screen: shown when there is no token or the API returns 401. -->
@@ -177,6 +181,20 @@
         </button>
       </div>
     </header>
+
+    <!-- Update available: slim strip shared by every tab. Hidden until the PC
+         reports a release or a manual check finds one. -->
+    <div id="update-banner" class="update-banner" role="status" hidden>
+      <p class="update-banner-text">
+        Update available: <strong id="update-banner-version">v—</strong>
+      </p>
+      <a id="update-banner-link" class="update-banner-link" href="#" target="_blank"
+         rel="noopener">Download</a>
+      <button id="update-banner-dismiss" class="icon-button update-banner-dismiss" type="button"
+              aria-label="Dismiss update notice">
+        <svg class="icon" aria-hidden="true"><use href="#i-cancel"/></svg>
+      </button>
+    </div>
 
     <div id="safe-mode-banner" class="safe-mode-banner" role="status" hidden>
       <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
@@ -554,6 +572,23 @@
               <span class="switch-knob" aria-hidden="true"></span>
             </button>
           </div>
+        </div>
+
+        <h2 class="section-title">Updates</h2>
+        <div class="settings-card" id="settings-updates-card">
+          <p id="settings-update-version" class="settings-line">Phonemote v—</p>
+          <p id="settings-update-status" class="update-status" role="status"
+             aria-live="polite">Not checked yet.</p>
+          <p id="settings-update-detail" class="update-detail" hidden>
+            <a id="settings-update-download" class="update-download" href="#"
+               target="_blank" rel="noopener">Download</a>
+            <span class="update-note">Download and replace your copy to update.</span>
+          </p>
+          <p id="settings-update-checked" class="setting-help" hidden></p>
+          <button id="settings-update-check" class="button secondary update-check" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+            <span id="settings-update-check-label">Check for updates</span>
+          </button>
         </div>
 
         <h2 class="section-title">Connection</h2>
