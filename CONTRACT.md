@@ -1,6 +1,6 @@
-﻿# Mando HTTP API â€” v1.3
+# Mando HTTP API — v1.3
 
-Project: `mando/` (Windows). Python 3.12 standard library only â€” the server must
+Project: `mando/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
 
 Optional exception: if `Pillow` is installed, the Mirror stream uses JPEG (faster
@@ -52,7 +52,7 @@ CPU, fewer frames per second). Pillow is never required to run Mando.
   "uptime_s": 123456,
   "power": {"ac_connected": true, "battery_pct": 87, "charging": false},
   "network": {"ip": "192.168.1.100", "ssid": "MyWiFi", "online": true},
-  "windows": ["YouTube â€” Google Chrome", "Visual Studio Code"],
+  "windows": ["YouTube — Google Chrome", "Visual Studio Code"],
   "monitors": [
     {"index": 1, "primary": true, "x": 0, "y": 0, "width": 2560, "height": 1440},
     {"index": 2, "primary": false, "x": 2560, "y": 0, "width": 1920, "height": 1080}
@@ -85,8 +85,8 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `shutdown` | `confirm:true`, `seconds:20` (1..300) | `shutdown /s /t N /c "Remote shutdown"` |
 | `restart` | `confirm:true`, `seconds:20` | `shutdown /r /t N /c "Remote restart"` |
 | `sleep` | `confirm:true` | `rundll32.exe powrprof.dll,SetSuspendState 0,1,0` |
-| `cancel_shutdown` | â€” | `shutdown /a` (400 if nothing was pending) |
-| `lock` | â€” | `rundll32.exe user32.dll,LockWorkStation` |
+| `cancel_shutdown` | — | `shutdown /a` (400 if nothing was pending) |
+| `lock` | — | `rundll32.exe user32.dll,LockWorkStation` |
 | `sign_out` | `confirm:true` | `shutdown /l` |
 | `media` | `key`: `play_pause`\|`next`\|`previous`\|`volume_up`\|`volume_down`\|`mute` | SendInput with VK 0xB3/0xB0/0xB1/0xAF/0xAE/0xAD (ctypes, no admin) |
 | `open_url` | `url` | validate http(s) and host in `allowed_domains` (if the list is empty, allow any http/https URL). `os.startfile(url)` |
@@ -137,7 +137,7 @@ piles up.
   long the server took).
 - Measured on this machine (1920x1080 monitor â†’ 1280x720 JPEG q70): capture + JPEG
   â‰ˆ 33 ms per frame, â‰ˆ 80 KB, i.e. up to â‰ˆ 30 fps if the client asks for it. The UI
-  requests 10â€“20 fps in practice or "auto" depending on how fast the phone paints.
+  requests 10–20 fps in practice or "auto" depending on how fast the phone paints.
   Recommended UI tuning: if the phone takes more than 120 ms between frames, drop
   to 960 px width or quality 60 automatically.
 - This request bypasses the general rate limit; it uses
@@ -163,7 +163,7 @@ piles up.
   a UDP probe to 8.8.8.8 that sends no traffic; falls back to the machine IP).
 - Requires a token (`X-Token` or `?t=`); 401 without one.
 - Own generator in `qr.py` (pure Python, no dependencies): byte mode, error level M
-  (L fallback when the link does not fit), versions 1â€“10, SVG with
+  (L fallback when the link does not fit), versions 1–10, SVG with
   `width/height/viewBox` and a 4-module white border.
 - At startup `server.py` prints the phone URL and the QR code in ASCII to the
   console (if the console cannot draw it, a warning is shown and the browser QR

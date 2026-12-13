@@ -1,4 +1,4 @@
-﻿"""Tests for the Mando server. They never run real actions (MANDO_DRY_RUN=1).
+"""Tests for the Mando server. They never run real actions (MANDO_DRY_RUN=1).
 
 Run:  py -3.12 -m unittest discover -s tests -v
 """
@@ -439,7 +439,7 @@ class TestQr(unittest.TestCase):
 
     def test_non_ascii_text(self):
         # 6 characters, 18 UTF-8 bytes: version 2.
-        self.assertEqual(len(qr.matrix("æ—¥æœ¬èªžãƒ†ã‚¹ãƒˆ")), 25)
+        self.assertEqual(len(qr.matrix("日本語テスト")), 25)
 
 
 class TestQrHttp(unittest.TestCase):
