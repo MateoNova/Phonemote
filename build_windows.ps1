@@ -9,14 +9,33 @@
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+# PyInstaller writes its progress to stderr. Windows PowerShell turns redirected
+# stderr into error records, which would terminate the script with Stop, so the
+# native calls run with Continue and are checked through $LASTEXITCODE.
+function Invoke-Native {
+    param([scriptblock]$Command)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Command 2>&1 | Out-Host
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 Write-Host "==> Installing build tools" -ForegroundColor Cyan
-py -3.12 -m pip install --quiet --disable-pip-version-check pyinstaller pillow
+if ((Invoke-Native { py -3.12 -m pip install --quiet --disable-pip-version-check pyinstaller pillow }) -ne 0) {
+    throw "pip install failed"
+}
 
 Write-Host "==> Building phonemote.exe" -ForegroundColor Cyan
 if (Test-Path build) { Remove-Item build -Recurse -Force }
-py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote `
-    --add-data "static;static" server.py
-if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+$code = Invoke-Native {
+    py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote `
+        --add-data "static;static" server.py
+}
+if ($code -ne 0) { throw "PyInstaller failed ($code)" }
 
 $isccCandidates = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
@@ -32,8 +51,9 @@ Write-Host "==> Building the installer" -ForegroundColor Cyan
 $version = (Select-String -Path server.py -Pattern '^VERSION = "([^"]+)"' |
     Select-Object -First 1).Matches.Groups[1].Value
 if (-not $version) { throw "Could not read VERSION from server.py" }
-& $iscc "/DAppVersion=$version" installer.iss
-if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+if ((Invoke-Native { & $iscc "/DAppVersion=$version" installer.iss }) -ne 0) {
+    throw "Inno Setup failed"
+}
 
 $exe = Get-Item "dist\phonemote.exe"
 $setup = Get-ChildItem "dist\PhonemoteSetup-*.exe" | Sort-Object LastWriteTime |
