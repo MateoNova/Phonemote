@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/phonemote-logo-640.png" alt="Phonemote logo" width="320">
+</p>
+
 # Phonemote — control your Windows PC from your phone
 
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
