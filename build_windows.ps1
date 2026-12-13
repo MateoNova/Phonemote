@@ -29,7 +29,10 @@ if (-not $iscc) {
 }
 
 Write-Host "==> Building the installer" -ForegroundColor Cyan
-& $iscc installer.iss
+$version = (Select-String -Path server.py -Pattern '^VERSION = "([^"]+)"' |
+    Select-Object -First 1).Matches.Groups[1].Value
+if (-not $version) { throw "Could not read VERSION from server.py" }
+& $iscc "/DAppVersion=$version" installer.iss
 if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
 
 $exe = Get-Item "dist\phonemote.exe"
