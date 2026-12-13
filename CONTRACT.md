@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.10
+# Phonemote HTTP API — v1.11
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -28,7 +28,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.10"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.11"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -48,7 +48,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.10",
+  "ok": true, "version": "1.11",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -100,6 +100,10 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `scroll` | `dy` (-2000..2000) | vertical wheel: `dy>0` scrolls up, `dy<0` scrolls down (1 unit = 1 notch = 120) |
 | `scroll_start` | `dy` (sign, non-zero), `speed` (1..10, default 5) | starts a continuous 60 Hz wheel loop on the server: `dy>0` scrolls up, `dy<0` down. Fractional wheel units give smooth, pixel-level scrolling in Chromium/Edge. Cancels any running loop; it stops after 15 s or on `scroll_stop` |
 | `scroll_stop` | — | stops the loop and returns `{"frames": N, "units": N, "duration_ms": N}` (stopping an idle loop is a no-op) |
+
+> v1.11 UI note: the Remote tab exposes this wheel API through a draggable scroll bar
+> beside the buttons (no API change). Dragging sends `scroll_start` (restarting the loop when
+> the speed changes), releasing sends `scroll_stop`, and a quick tap sends one `scroll` notch.
 | `click` | `button`: `left`\|`right`\|`middle` | SendInput mouse (press and release) |
 | `double_click` | `button`: `left`\|`right`\|`middle` (default `left`) | two SendInput press/release pairs with 50 ms between them |
 | `mouse_down` | `button`: `left`\|`right`\|`middle` | SendInput mouse, button down (for dragging) |

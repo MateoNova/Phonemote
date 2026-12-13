@@ -39,7 +39,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.10"
+VERSION = "1.11"
 IS_WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
