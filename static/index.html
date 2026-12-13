@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d1117">
+  <meta name="description" content="Mando: control your Windows PC from your phone.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Mando</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+  <!-- Inline SVG icons: work offline and without CDNs. -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-logo" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 7v5"/>
+      <path d="M8.8 8.8a4.5 4.5 0 1 0 6.4 0"/>
+    </symbol>
+    <symbol id="i-power" viewBox="0 0 24 24">
+      <path d="M13 2 4 14h7l-1 8 9-12h-7z"/>
+    </symbol>
+    <symbol id="i-media" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M10 8.5 16 12l-6 3.5z"/>
+    </symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="12" rx="2"/>
+      <path d="M8 20h8"/>
+      <path d="M12 16v4"/>
+    </symbol>
+    <symbol id="i-apps" viewBox="0 0 24 24">
+      <rect x="4" y="4" width="6" height="6" rx="1"/>
+      <rect x="14" y="4" width="6" height="6" rx="1"/>
+      <rect x="4" y="14" width="6" height="6" rx="1"/>
+      <rect x="14" y="14" width="6" height="6" rx="1"/>
+    </symbol>
+    <symbol id="i-shutdown" viewBox="0 0 24 24">
+      <path d="M12 3v9"/>
+      <path d="M6.3 6.3a8 8 0 1 0 11.4 0"/>
+    </symbol>
+    <symbol id="i-restart" viewBox="0 0 24 24">
+      <path d="M20 12a8 8 0 1 1-2.4-5.7"/>
+      <path d="M20 4v5h-5"/>
+    </symbol>
+    <symbol id="i-sleep" viewBox="0 0 24 24">
+      <path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a6.8 6.8 0 0 0 11 11z"/>
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <rect x="5" y="11" width="14" height="9" rx="2"/>
+      <path d="M8 11V7a4 4 0 0 1 8 0v4"/>
+    </symbol>
+    <symbol id="i-sign-out" viewBox="0 0 24 24">
+      <path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/>
+      <path d="M10 8l-4 4 4 4"/>
+      <path d="M6 12h9"/>
+    </symbol>
+    <symbol id="i-cancel" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M8.5 8.5l7 7"/>
+      <path d="M15.5 8.5l-7 7"/>
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24">
+      <path d="M8 5.5 19 12 8 18.5z"/>
+    </symbol>
+    <symbol id="i-previous" viewBox="0 0 24 24">
+      <path d="M6 5v14"/>
+      <path d="M19 6l-9 6 9 6z"/>
+    </symbol>
+    <symbol id="i-next" viewBox="0 0 24 24">
+      <path d="M18 5v14"/>
+      <path d="M5 6l9 6-9 6z"/>
+    </symbol>
+    <symbol id="i-volume-down" viewBox="0 0 24 24">
+      <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+      <path d="M17 12h5"/>
+    </symbol>
+    <symbol id="i-volume-up" viewBox="0 0 24 24">
+      <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+      <path d="M17 12h5"/>
+      <path d="M19.5 9.5v5"/>
+    </symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24">
+      <path d="M4 9v6h4l5 4V5L8 9H4z"/>
+      <path d="M17 9.5l5 5"/>
+      <path d="M22 9.5l-5 5"/>
+    </symbol>
+    <symbol id="i-mouse" viewBox="0 0 24 24">
+      <rect x="7" y="3" width="10" height="18" rx="5"/>
+      <path d="M12 3v6"/>
+    </symbol>
+    <symbol id="i-open" viewBox="0 0 24 24">
+      <path d="M14 4h6v6"/>
+      <path d="M20 4 10 14"/>
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>
+    </symbol>
+    <symbol id="i-app" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="18" height="16" rx="2"/>
+      <path d="M3 9h18"/>
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>
+      <path d="M9 12l2 2 4-4"/>
+    </symbol>
+    <symbol id="i-exit" viewBox="0 0 24 24">
+      <path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3"/>
+      <path d="M15 8l4 4-4 4"/>
+      <path d="M19 12H9"/>
+    </symbol>
+    <symbol id="i-calibrate" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="7"/>
+      <path d="M12 2v3"/>
+      <path d="M12 19v3"/>
+      <path d="M2 12h3"/>
+      <path d="M19 12h3"/>
+      <circle cx="12" cy="12" r="1.5"/>
+    </symbol>
+    <symbol id="i-mirror" viewBox="0 0 24 24">
+      <rect x="3" y="5" width="18" height="12" rx="2"/>
+      <path d="M8 21h8"/>
+      <path d="M12 17v4"/>
+      <path d="M8 11l3-3 2 2 3-3"/>
+    </symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24">
+      <rect x="2" y="6" width="20" height="12" rx="2"/>
+      <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>
+    </symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 24 24">
+      <path d="M4 9V4h5"/>
+      <path d="M20 9V4h-5"/>
+      <path d="M4 15v5h5"/>
+      <path d="M20 15v5h-5"/>
+    </symbol>
+  </svg>
+
+  <!-- Access code screen: shown when there is no token or the API returns 401. -->
+  <div id="token-screen" class="token-screen">
+    <div class="token-card">
+      <svg class="logo" aria-hidden="true"><use href="#i-logo"/></svg>
+      <h1>Mando</h1>
+      <p class="intro">Control this PC from your phone. Paste the access token shown on the PC.</p>
+      <p id="token-notice" class="token-notice" role="alert" hidden></p>
+      <form id="token-form" novalidate>
+        <label for="token-input">Access token</label>
+        <input id="token-input" name="token" type="text" autocomplete="off" autocapitalize="off"
+               autocorrect="off" spellcheck="false" placeholder="Paste the access token" required>
+        <p id="token-error" class="error" role="alert" hidden></p>
+        <button type="submit" class="button primary token-submit">Open</button>
+      </form>
+      <!-- QR card: only filled in when the page is opened from the PC itself. -->
+      <div id="token-qr-card" class="qr-card" hidden>
+        <h2>Connect from your phone</h2>
+        <p class="qr-card-title">Scan this QR code with your phone</p>
+        <img id="token-qr-image" class="qr-image" width="260" height="260"
+             alt="QR code with the link to open Mando on your phone">
+        <p id="token-qr-link" class="qr-link"></p>
+        <button id="token-qr-copy" class="button secondary" type="button">Copy link</button>
+        <button id="token-qr-hide" class="button ghost" type="button">Hide QR code</button>
+      </div>
+      <p class="note">The code is in <code>config.json</code> on the PC, or in the magic link you were given.</p>
+    </div>
+  </div>
+
+  <!-- Main application. -->
+  <div id="app" hidden>
+    <!-- QR card: only appears when the page is opened from the PC itself. -->
+    <section id="qr-card" class="qr-card" aria-labelledby="qr-title" hidden>
+      <h2 id="qr-title">Connect from your phone</h2>
+      <p class="qr-card-title">Scan this QR code with your phone</p>
+      <img id="qr-image" class="qr-image" width="260" height="260"
+           alt="QR code with the link to open Mando on your phone">
+      <p id="qr-link" class="qr-link"></p>
+      <button id="qr-copy" class="button secondary" type="button">Copy link</button>
+      <button id="qr-hide" class="button ghost" type="button">Hide QR code</button>
+    </section>
+
+    <header class="header">
+      <div class="header-inner">
+        <div class="header-info">
+          <p class="header-machine">
+            <span id="connection-dot" class="dot" role="img" aria-label="Disconnected from the PC"></span>
+            <span id="machine-name">PC</span>
+          </p>
+          <p class="header-sub">
+            <span id="machine-user">Mando</span>
+            <span class="separator" aria-hidden="true">·</span>
+            <span id="connection-text" aria-live="polite">Connecting…</span>
+          </p>
+        </div>
+        <button id="forget-token" class="icon-button" type="button"
+                aria-label="Forget token on this device" title="Forget token">
+          <svg class="icon" aria-hidden="true"><use href="#i-exit"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="safe-mode-banner" class="safe-mode-banner" role="status" hidden>
+      <svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg>
+      <p><strong>Safe mode is on.</strong> Power actions are blocked.</p>
+    </div>
+
+    <!-- Tabs: on phones they are pinned to the bottom; on desktop they stay above
+         the content because they come first in the document. -->
+    <nav class="tabs" aria-label="Mando sections">
+      <div class="tabs-inner" role="tablist" aria-label="Sections">
+        <button id="tab-power" class="tab active" type="button" role="tab"
+                aria-selected="true" aria-controls="view-power" data-tab="power">
+          <svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>
+          <span>Power</span>
+        </button>
+        <button id="tab-media" class="tab" type="button" role="tab"
+                aria-selected="false" aria-controls="view-media" data-tab="media">
+          <svg class="icon" aria-hidden="true"><use href="#i-media"/></svg>
+          <span>Media</span>
+        </button>
+        <button id="tab-screen" class="tab" type="button" role="tab"
+                aria-selected="false" aria-controls="view-screen" data-tab="screen">
+          <svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>
+          <span>Screen</span>
+        </button>
+        <button id="tab-mirror" class="tab" type="button" role="tab"
+                aria-selected="false" aria-controls="view-mirror" data-tab="mirror">
+          <svg class="icon" aria-hidden="true"><use href="#i-mirror"/></svg>
+          <span>Mirror</span>
+        </button>
+        <button id="tab-apps" class="tab" type="button" role="tab"
+                aria-selected="false" aria-controls="view-apps" data-tab="apps">
+          <svg class="icon" aria-hidden="true"><use href="#i-apps"/></svg>
+          <span>Apps</span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="content">
+
+      <!-- Power tab -->
+      <section id="view-power" class="view" role="tabpanel" aria-labelledby="tab-power">
+        <div id="pending-shutdown" class="shutdown-panel" role="status" hidden>
+          <div>
+            <p class="shutdown-panel-title">Scheduled shutdown</p>
+            <p class="shutdown-panel-countdown">Shutting down in <strong id="countdown">--</strong> s</p>
+          </div>
+          <button id="cancel-shutdown" class="button secondary" type="button">Cancel shutdown</button>
+        </div>
+
+        <h2 class="section-title">Actions</h2>
+        <div class="action-grid">
+          <button class="action danger" type="button" data-action="shutdown" data-confirm="yes" data-label="Shut down">
+            <svg class="icon" aria-hidden="true"><use href="#i-shutdown"/></svg>
+            <span class="action-name">Shut down</span>
+            <span class="action-warning">Are you sure? Tap again.</span>
+          </button>
+          <button class="action danger" type="button" data-action="restart" data-confirm="yes" data-label="Restart">
+            <svg class="icon" aria-hidden="true"><use href="#i-restart"/></svg>
+            <span class="action-name">Restart</span>
+            <span class="action-warning">Are you sure? Tap again.</span>
+          </button>
+          <button class="action" type="button" data-action="sleep" data-confirm="yes" data-label="Sleep">
+            <svg class="icon" aria-hidden="true"><use href="#i-sleep"/></svg>
+            <span class="action-name">Sleep</span>
+            <span class="action-warning">Are you sure? Tap again.</span>
+          </button>
+          <button class="action" type="button" data-action="lock" data-confirm="yes" data-label="Lock">
+            <svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg>
+            <span class="action-name">Lock</span>
+            <span class="action-warning">Are you sure? Tap again.</span>
+          </button>
+          <button class="action" type="button" data-action="sign_out" data-confirm="yes" data-label="Sign out">
+            <svg class="icon" aria-hidden="true"><use href="#i-sign-out"/></svg>
+            <span class="action-name">Sign out</span>
+            <span class="action-warning">Are you sure? Tap again.</span>
+          </button>
+          <button class="action" type="button" data-action="cancel_shutdown" data-label="Cancel shutdown">
+            <svg class="icon" aria-hidden="true"><use href="#i-cancel"/></svg>
+            <span class="action-name">Cancel shutdown</span>
+          </button>
+        </div>
+
+        <h2 class="section-title">PC status</h2>
+        <dl class="status-data">
+          <div class="data-cell"><dt>Battery</dt><dd id="power-battery">—</dd></div>
+          <div class="data-cell"><dt>Power</dt><dd id="power-ac">—</dd></div>
+          <div class="data-cell"><dt>Network</dt><dd id="power-network">—</dd></div>
+          <div class="data-cell"><dt>Uptime</dt><dd id="power-uptime">—</dd></div>
+        </dl>
+      </section>
+
+      <!-- Media tab -->
+      <section id="view-media" class="view" role="tabpanel" aria-labelledby="tab-media" hidden>
+        <h2 class="section-title">Playback</h2>
+        <div class="media-group" role="group" aria-label="Playback controls">
+          <button class="media-button" type="button" data-action="media" data-key="previous" aria-label="Previous track">
+            <svg class="icon" aria-hidden="true"><use href="#i-previous"/></svg>
+            <span class="media-label">Previous</span>
+          </button>
+          <button class="media-button featured" type="button" data-action="media" data-key="play_pause" aria-label="Play or pause">
+            <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+            <span class="media-label">Play / Pause</span>
+          </button>
+          <button class="media-button" type="button" data-action="media" data-key="next" aria-label="Next track">
+            <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+            <span class="media-label">Next</span>
+          </button>
+        </div>
+
+        <h2 class="section-title">Volume</h2>
+        <div class="media-group" role="group" aria-label="Volume controls">
+          <button class="media-button" type="button" data-action="media" data-key="volume_down" aria-label="Volume down">
+            <svg class="icon" aria-hidden="true"><use href="#i-volume-down"/></svg>
+            <span class="media-label">Volume −</span>
+          </button>
+          <button class="media-button" type="button" data-action="media" data-key="mute" aria-label="Mute">
+            <svg class="icon" aria-hidden="true"><use href="#i-mute"/></svg>
+            <span class="media-label">Mute</span>
+          </button>
+          <button class="media-button" type="button" data-action="media" data-key="volume_up" aria-label="Volume up">
+            <svg class="icon" aria-hidden="true"><use href="#i-volume-up"/></svg>
+            <span class="media-label">Volume +</span>
+          </button>
+        </div>
+        <p class="note">The buttons control the PC's active window.</p>
+      </section>
+
+      <!-- Screen tab: TV-remote style touchpad. -->
+      <section id="view-screen" class="view" role="tabpanel" aria-labelledby="tab-screen" hidden>
+        <h2 class="section-title">Touchpad</h2>
+        <div id="touchpad" class="touchpad" role="group"
+             aria-label="Touchpad: drag a finger to move the cursor, tap to left-click">
+          <div class="touchpad-center" aria-hidden="true">
+            <svg class="icon"><use href="#i-mouse"/></svg>
+            <p id="touchpad-hint" class="touchpad-hint">Drag to move the cursor</p>
+          </div>
+          <p id="touchpad-status" class="touchpad-status" role="status" aria-live="polite"></p>
+        </div>
+
+        <details id="touchpad-help" class="help-details" open>
+          <summary>How to use the touchpad</summary>
+          <ul>
+            <li><strong>One finger dragging:</strong> moves the cursor.</li>
+            <li><strong>A quick tap:</strong> left click.</li>
+            <li><strong>Two fingers tapping together:</strong> right click.</li>
+            <li><strong>Two fingers sliding vertically:</strong> scroll up and down.</li>
+            <li><strong>Press and hold for half a second, then drag:</strong> drag and drop.</li>
+          </ul>
+        </details>
+
+        <h2 class="section-title">Click</h2>
+        <div class="click-group">
+          <button class="button" type="button" data-action="click" data-button="left">Left click</button>
+          <button class="button" type="button" data-action="click" data-button="right">Right click</button>
+        </div>
+
+        <!-- Air mode (gyroscope). Hidden if the browser does not allow it. -->
+        <div id="air-mode" class="air-mode" hidden>
+          <div class="air-mode-header">
+            <div class="air-mode-text">
+              <p id="air-mode-title" class="air-mode-title">
+                Air mode
+                <span class="experimental-tag">experimental</span>
+              </p>
+              <p id="air-mode-note" class="note">Move your phone to move the PC cursor.</p>
+            </div>
+            <button id="air-mode-toggle" class="switch" type="button" role="switch"
+                    aria-checked="false" aria-labelledby="air-mode-title">
+              <span class="switch-knob" aria-hidden="true"></span>
+            </button>
+          </div>
+          <div id="air-mode-controls" class="air-mode-controls" hidden>
+            <label class="sensitivity-row" for="air-sensitivity">
+              <span>Sensitivity</span>
+              <output id="air-sensitivity-value" for="air-sensitivity">1.2×</output>
+            </label>
+            <input id="air-sensitivity" type="range" min="0.5" max="3" step="0.1" value="1.2">
+            <button id="air-calibrate" class="button secondary" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-calibrate"/></svg>
+              Calibrate
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Mirror tab: live PC screen and absolute touch. -->
+      <section id="view-mirror" class="view" role="tabpanel" aria-labelledby="tab-mirror" hidden>
+        <div class="mirror-toolbar">
+          <div id="monitor-chips" class="monitor-chips" role="group" aria-label="Monitor to show" hidden></div>
+          <p id="mirror-fps" class="mirror-fps" aria-live="off">Connecting…</p>
+          <button id="mirror-fullscreen" class="icon-button" type="button"
+                  aria-label="View the mirror fullscreen" title="Fullscreen">
+            <svg class="icon" aria-hidden="true"><use href="#i-fullscreen"/></svg>
+          </button>
+        </div>
+
+        <div id="mirror-frame" class="mirror-frame" role="application"
+             aria-label="PC screen mirror: tap to click, press and hold to drag, pinch with two fingers to zoom">
+          <div id="mirror-images" class="mirror-images">
+            <img id="mirror-image" class="mirror-image" alt="Live PC screen"
+                 draggable="false" decoding="sync">
+            <img id="mirror-image-buffer" class="mirror-image mirror-image--hidden" alt=""
+                 aria-hidden="true" draggable="false" decoding="sync">
+          </div>
+          <div id="mirror-overlay" class="mirror-overlay">
+            <p id="mirror-notice" class="mirror-notice" role="status" aria-live="polite">Connecting to the screen…</p>
+          </div>
+          <p id="mirror-zoom" class="mirror-zoom" hidden>1.0×</p>
+        </div>
+        <p class="note mirror-hint">Tap where you want to click. Press, hold and drag to move things.</p>
+
+        <details id="mirror-help" class="help-details">
+          <summary>How to use the mirror</summary>
+          <ul>
+            <li><strong>A tap:</strong> left click at that point on the PC.</li>
+            <li><strong>Two quick taps:</strong> double click.</li>
+            <li><strong>Press, hold and drag:</strong> move windows or select.</li>
+            <li><strong>Pinch with two fingers:</strong> zoom up to 4× to tap small text; drag with two fingers to pan the zoomed view.</li>
+            <li><strong>Two fingers without pinching:</strong> only moves the cursor, no click.</li>
+          </ul>
+        </details>
+
+        <button id="keyboard-toggle" class="button keyboard-floating" type="button"
+                aria-expanded="false" aria-controls="keyboard-panel">
+          <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+          Keyboard
+        </button>
+      </section>
+
+      <!-- Apps tab -->
+      <section id="view-apps" class="view" role="tabpanel" aria-labelledby="tab-apps" hidden>
+        <h2 class="section-title">Programs on the PC</h2>
+        <div id="app-list" class="app-list"></div>
+        <p id="apps-empty" class="note" hidden>No applications configured on the PC.</p>
+
+        <h2 class="section-title">Open a website on the PC</h2>
+        <form id="open-url-form" class="url-form">
+          <label class="sr-only" for="url-input">Web address</label>
+          <input id="url-input" name="url" type="text" inputmode="url" autocomplete="off"
+                 spellcheck="false" placeholder="https://example.com" required>
+          <button type="submit" class="button primary">
+            <svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>
+            Open on the PC
+          </button>
+        </form>
+      </section>
+
+    </main>
+
+    <!-- Mirror keyboard: fixed bottom panel. Opening it pauses mirror taps
+         so no ghost clicks get through. -->
+    <div id="keyboard-panel" class="keyboard-panel" role="dialog" aria-label="PC keyboard" hidden>
+      <div class="keyboard-panel-header">
+        <p class="keyboard-panel-title">Type on the PC</p>
+        <button id="keyboard-close" class="icon-button" type="button" aria-label="Close the keyboard">
+          <svg class="icon" aria-hidden="true"><use href="#i-cancel"/></svg>
+        </button>
+      </div>
+      <label class="sr-only" for="keyboard-input">Text typed on the PC</label>
+      <input id="keyboard-input" class="keyboard-input" type="text" inputmode="text"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+             placeholder="Type here…">
+      <div class="quick-keys" role="group" aria-label="Special keys">
+        <button class="button key" type="button" data-key="enter">Enter</button>
+        <button class="button key" type="button" data-key="escape">Esc</button>
+        <button class="button key" type="button" data-key="tab">Tab</button>
+        <button class="button key" type="button" data-key="backspace" aria-label="Backspace">⌫</button>
+        <button class="button key" type="button" data-key="up" aria-label="Up arrow">↑</button>
+        <button class="button key" type="button" data-key="down" aria-label="Down arrow">↓</button>
+        <button class="button key" type="button" data-key="left" aria-label="Left arrow">←</button>
+        <button class="button key" type="button" data-key="right" aria-label="Right arrow">→</button>
+        <button class="button key" type="button" data-key="delete">Del</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating notifications: outside #app so they also show on the sign-in screen. -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

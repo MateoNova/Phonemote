@@ -1,0 +1,2467 @@
+'use strict';
+
+/* Mando — mobile web UI.
+   Vanilla JavaScript, no frameworks and no build step. Fully offline: it only
+   talks to the PC server over fetch to /api/*. The token travels in the
+   X-Token header (never in the address bar). */
+
+const TOKEN_KEY = 'mando_token';
+const TOUCHPAD_HELP_KEY = 'mando_touchpad_help';       // whether the gesture help is open
+const AIR_SENSITIVITY_KEY = 'mando_air_sensitivity';    // air mode sensitivity
+const STATUS_INTERVAL = 5000;    // ms between /api/status polls
+const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
+
+// Touchpad.
+const TOUCHPAD_GAIN = 2.2;        // cursor pixels per finger pixel
+const POINTER_LIMIT = 2000;       // contract cap for dx/dy
+const MAX_POINTER_IN_FLIGHT = 3;  // unresolved mouse requests at most
+const TAP_MAX_MS = 250;           // short tap
+const MOVE_THRESHOLD = 10;        // px to tell a tap from a drag
+const HOLD_MS = 450;              // ms before drag and drop starts
+const PX_PER_WHEEL_STEP = 20;     // finger px per scroll notch
+
+// Mirror (live PC screen).
+const MIRROR_MONITOR_KEY = 'mando_mirror_monitor';
+const MIRROR_HELP_KEY = 'mando_mirror_help';
+const STREAM_WIDTH_HIGH = 1280;   // good quality frame
+const STREAM_WIDTH_LOW = 960;     // reduced frame if the phone renders slowly
+const STREAM_QUALITY_HIGH = 70;
+const STREAM_QUALITY_LOW = 60;
+const CYCLE_DOWN_MS = 95;         // if the average cycle exceeds this (~10 fps), drop the width
+const CYCLE_UP_MS = 45;           // if there is plenty of headroom, go back up (avoids flapping)
+const CYCLE_WINDOW = 6;           // cycles averaged to decide
+const PINCH_THRESHOLD = 12;       // px distance change to count as a pinch
+const MAX_MIRROR_SCALE = 4;       // maximum inspection zoom
+
+// Air mode (gyroscope).
+const AIR_DEAD_ZONE = 0.4;        // ignored degrees
+const AIR_GAIN = 16;              // pixels per degree and per sensitivity unit
+
+const $ = (selector) => document.querySelector(selector);
+const $$ = (selector) => Array.from(document.querySelectorAll(selector));
+
+const el = {};              // DOM references (filled in init)
+let token = '';             // token in memory (never painted on screen)
+let tab = 'power';          // visible tab
+let status = null;          // last valid /api/status
+let connected = null;       // null = not checked yet; true/false = last response
+let shutdownEnd = 0;        // instant (ms) when the pending shutdown ends
+let appsSignature = '';     // avoids repainting the app list with no changes
+let statusTimer = 0;
+let countdownTimer = 0;
+let toastTimer = 0;
+
+// Pointer sending: movements are grouped per frame and sent without waiting for
+// a response (fire-and-forget), with a maximum of requests in flight.
+let pointerFrame = 0;             // pending requestAnimationFrame
+let pointerInFlight = 0;          // unresolved mouse requests
+let controlChain = Promise.resolve(); // internal chain for click, scroll and drag
+let controlPending = 0;           // control actions queued or in progress
+let lastPointerPromise = Promise.resolve();
+let lastPointerWarning = 0;
+
+// QR card "Connect from your phone".
+let qrSignature = '';
+let lastQrAttempt = 0;
+let qrHidden = false;
+
+// Touchpad state.
+const touchpad = {
+  pointers: new Map(),
+  gesture: null,            // pending | move | drag | two_finger | ignore
+  startX: 0,
+  startY: 0,
+  startT: 0,
+  moved: false,
+  longPressTimer: 0,
+  pending: { dx: 0, dy: 0 },
+  twoFinger: { startY: 0, lastY: 0, startT: 0, moved: false, accumulated: 0 }
+};
+
+// Mirror state (live screen).
+const mirror = {
+  active: false,             // /api/stream loop running
+  monitor: 1,
+  monitorChosen: false,      // the user picked a monitor (chip or stored preference)
+  width: STREAM_WIDTH_HIGH,
+  quality: STREAM_QUALITY_HIGH,
+  cycles: [],                // recent cycle times (ms)
+  fpsCycles: [],             // last cycles for the displayed fps average
+  lastCycle: 0,
+  currentUrl: '',            // blob URL of the painted frame
+  abortController: null,
+  timer: 0,
+  failures: 0,
+  // One-finger gestures.
+  pointers: new Map(),
+  gesture: null,             // pending | move | drag | pinch | ignore
+  startX: 0,
+  startY: 0,
+  startT: 0,
+  moved: false,
+  longPressTimer: 0,
+  nx: 0.5,                   // last normalized position on the image
+  ny: 0.5,
+  pressing: false,           // left button pressed for dragging
+  absFrame: 0,
+  absInFlight: 0,
+  pendingAbs: null,          // last absolute target not sent yet
+  lastTapT: 0,               // to detect double taps
+  // Pinch / inspection zoom.
+  scale: 1,
+  offsetX: 0,
+  offsetY: 0,
+  pinchDist: 0,
+  pinchScale: 1,
+  pinchCenterX: 0,
+  pinchCenterY: 0,
+  pinchOffsetX: 0,
+  pinchOffsetY: 0,
+  pinchMoved: false,
+  pinchCursor: false,
+  // Keyboard.
+  keyboardOpen: false,
+  previousText: ''
+};
+
+let keyboardChain = Promise.resolve(); // order of type_text/key
+
+// Air mode state.
+let airActive = false;
+let airBaseBeta = null;
+let airBaseGamma = null;
+let airBeta = null;
+let airGamma = null;
+let airLastBeta = null;
+let airLastGamma = null;
+let airSensitivity = 1.2;
+let airNoDataTimer = 0;
+let touchpadStatusTimer = 0;
+
+/* ---------- Token storage ---------- */
+
+function readStoredToken() {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch (error) {
+    return '';
+  }
+}
+
+function saveToken(value) {
+  token = value;
+  try {
+    localStorage.setItem(TOKEN_KEY, value);
+  } catch (error) {
+    /* Storage unavailable (private mode): the token lives in memory only. */
+  }
+}
+
+function clearStoredToken() {
+  token = '';
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+  } catch (error) {
+    /* Nothing to do. */
+  }
+}
+
+/* ---------- API requests ---------- */
+
+/* API call with the X-Token header. Always returns an object:
+   { offline: true } if there was no connection, or { offline: false, status, data }. */
+async function apiRequest(path, options) {
+  const settings = options || {};
+  const headers = Object.assign({}, settings.headers || {});
+  if (token) {
+    headers['X-Token'] = token;
+  }
+  const init = {
+    method: settings.method || 'GET',
+    headers: headers,
+    cache: 'no-store'
+  };
+  if (settings.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(settings.body);
+  }
+  try {
+    const response = await fetch(path, init);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = null;
+    }
+    return { offline: false, status: response.status, data: data };
+  } catch (error) {
+    return { offline: true, status: 0, data: null };
+  }
+}
+
+/* User-facing text from an API response. */
+function responseText(response) {
+  const data = response.data || {};
+  if (response.offline) {
+    return 'Cannot reach the PC. Check the connection.';
+  }
+  if (response.status === 401) {
+    return 'Invalid token.';
+  }
+  if (response.status === 429) {
+    return 'Too many requests. Wait a moment.';
+  }
+  if (response.status === 403) {
+    return data.error || 'Safe mode is active: power actions are blocked.';
+  }
+  if (data.ok) {
+    return data.message || 'Done.';
+  }
+  return data.error || ('Error ' + response.status);
+}
+
+/* ---------- Startup ---------- */
+
+function init() {
+  el.tokenScreen = $('#token-screen');
+  el.app = $('#app');
+  el.tokenForm = $('#token-form');
+  el.tokenInput = $('#token-input');
+  el.tokenError = $('#token-error');
+  el.tokenNotice = $('#token-notice');
+
+  el.machineName = $('#machine-name');
+  el.machineUser = $('#machine-user');
+  el.connectionDot = $('#connection-dot');
+  el.connectionText = $('#connection-text');
+  el.safeModeBanner = $('#safe-mode-banner');
+  el.forgetToken = $('#forget-token');
+
+  el.tabs = $$('.tab');
+  el.views = $$('.view');
+
+  el.pendingShutdown = $('#pending-shutdown');
+  el.countdown = $('#countdown');
+  el.cancelShutdown = $('#cancel-shutdown');
+
+  el.powerBattery = $('#power-battery');
+  el.powerAc = $('#power-ac');
+  el.powerNetwork = $('#power-network');
+  el.powerUptime = $('#power-uptime');
+
+  el.qrCard = $('#qr-card');
+  el.qrImage = $('#qr-image');
+  el.qrLink = $('#qr-link');
+  el.qrCopy = $('#qr-copy');
+  el.tokenQrCard = $('#token-qr-card');
+  el.tokenQrImage = $('#token-qr-image');
+  el.tokenQrLink = $('#token-qr-link');
+  el.tokenQrCopy = $('#token-qr-copy');
+  el.qrHide = $('#qr-hide');
+  el.tokenQrHide = $('#token-qr-hide');
+
+  el.touchpad = $('#touchpad');
+  el.touchpadHint = $('#touchpad-hint');
+  el.touchpadStatus = $('#touchpad-status');
+  el.touchpadHelp = $('#touchpad-help');
+
+  el.airMode = $('#air-mode');
+  el.airModeToggle = $('#air-mode-toggle');
+  el.airModeControls = $('#air-mode-controls');
+  el.airModeNote = $('#air-mode-note');
+  el.airSensitivity = $('#air-sensitivity');
+  el.airSensitivityValue = $('#air-sensitivity-value');
+  el.airCalibrate = $('#air-calibrate');
+
+  el.appList = $('#app-list');
+  el.appsEmpty = $('#apps-empty');
+  el.openUrlForm = $('#open-url-form');
+  el.urlInput = $('#url-input');
+
+  // Mirror.
+  el.viewMirror = $('#view-mirror');
+  el.mirrorFrame = $('#mirror-frame');
+  el.mirrorImage = $('#mirror-image');
+  el.mirrorImageBuffer = $('#mirror-image-buffer');
+  el.mirrorImages = $('#mirror-images');
+  el.mirrorOverlay = $('#mirror-overlay');
+  el.mirrorNotice = $('#mirror-notice');
+  el.mirrorFps = $('#mirror-fps');
+  el.monitorChips = $('#monitor-chips');
+  el.mirrorFullscreen = $('#mirror-fullscreen');
+  el.mirrorZoom = $('#mirror-zoom');
+  el.mirrorHelp = $('#mirror-help');
+  el.keyboardToggle = $('#keyboard-toggle');
+  el.keyboardPanel = $('#keyboard-panel');
+  el.keyboardInput = $('#keyboard-input');
+  el.keyboardClose = $('#keyboard-close');
+  el.quickKeys = $('.quick-keys');
+
+  el.toast = $('#toast');
+
+  // Access code form.
+  el.tokenForm.addEventListener('submit', submitToken);
+
+  // Header.
+  el.forgetToken.addEventListener('click', forgetTokenWithConfirm);
+
+  // Tabs (click and keyboard).
+  el.tabs.forEach((button) => {
+    button.addEventListener('click', () => setTab(button.dataset.tab));
+    button.addEventListener('keydown', onTabKeydown);
+  });
+
+  // Static actions (power, media, screen).
+  $$('[data-action]').forEach((button) => {
+    button.addEventListener('click', onActionClick);
+  });
+
+  // Cancel shutdown (button of the countdown panel).
+  el.cancelShutdown.addEventListener('click', async () => {
+    el.cancelShutdown.disabled = true;
+    try {
+      await runAction('cancel_shutdown', {});
+    } finally {
+      el.cancelShutdown.disabled = false;
+    }
+  });
+
+  // URL to open on the PC.
+  el.openUrlForm.addEventListener('submit', openUrlOnPc);
+
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  // Touchpad, air mode and QR card.
+  initTouchpad();
+  initTouchpadHelp();
+  initAirMode();
+  initQrCard();
+  initMirror();
+
+  setTab('power');
+
+  // Token from the magic link (?t=...), from storage or the access screen.
+  const urlToken = tokenFromUrl();
+  const stored = readStoredToken();
+  if (stored) {
+    token = stored;
+    enterApp();
+  } else {
+    showTokenScreen(urlToken ? 'The link did not carry a valid code. Type it in by hand.' : '');
+  }
+}
+
+/* If the URL carries ?t=TOKEN: store it and clean the URL (history.replaceState). */
+function tokenFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const value = (url.searchParams.get('t') || '').trim();
+    if (!value) {
+      return '';
+    }
+    saveToken(value);
+    url.searchParams.delete('t');
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    return value;
+  } catch (error) {
+    return '';
+  }
+}
+
+/* ---------- Access screen ---------- */
+
+function showTokenScreen(message) {
+  stopTimers();
+  cancelTouchGestures();
+  disableAirMode();
+  stopStream();
+  closeKeyboard();
+  el.app.hidden = true;
+  el.tokenScreen.hidden = false;
+  el.tokenError.hidden = true;
+  el.tokenInput.value = '';
+  if (message) {
+    el.tokenNotice.textContent = message;
+    el.tokenNotice.hidden = false;
+  } else {
+    el.tokenNotice.textContent = '';
+    el.tokenNotice.hidden = true;
+  }
+  // The QR card is also offered on the access screen (only on the PC).
+  loadQrCard();
+  if (message) {
+    // Only focus if we come from an expired session (avoids opening the keyboard on load).
+    setTimeout(() => el.tokenInput.focus(), 80);
+  }
+}
+
+function showTokenError(text) {
+  el.tokenError.textContent = text;
+  el.tokenError.hidden = false;
+}
+
+/* The server answered 401: the token is no longer valid. */
+function sessionExpired() {
+  if (el.tokenScreen.hidden === false) {
+    return; // we are already asking for the code
+  }
+  clearStoredToken();
+  status = null;
+  connected = null;
+  showTokenScreen('Invalid token. Enter the new one shown on the PC.');
+}
+
+function enterApp() {
+  el.tokenScreen.hidden = true;
+  el.app.hidden = false;
+  el.tokenNotice.hidden = true;
+  el.tokenError.hidden = true;
+  appsSignature = '';
+  startTimers();
+  refreshStatus(true);
+  loadQrCard();
+}
+
+async function submitToken(event) {
+  event.preventDefault();
+  const value = el.tokenInput.value.trim();
+  if (!value) {
+    showTokenError('Paste the access token.');
+    return;
+  }
+
+  const previousToken = token;
+  token = value;
+  const response = await apiRequest('/api/status');
+
+  if (response.status === 401) {
+    token = previousToken;
+    showTokenError('Wrong token. Check config.json on your PC.');
+    return;
+  }
+
+  saveToken(value);
+  el.tokenInput.value = '';
+  el.tokenError.hidden = true;
+  enterApp();
+
+  if (response.offline) {
+    toast('Code saved, but there is no connection to the PC yet.', 'error');
+  } else if (response.data && response.data.ok) {
+    applyStatus(response.data);
+  }
+}
+
+function forgetTokenWithConfirm() {
+  const sure = window.confirm('Forget the token stored on this device?');
+  if (!sure) {
+    return;
+  }
+  clearStoredToken();
+  status = null;
+  connected = null;
+  shutdownEnd = 0;
+  el.pendingShutdown.hidden = true;
+  showTokenScreen('Token forgotten. Sign in again with the token shown on the PC.');
+  toast('Code forgotten.', 'ok');
+}
+
+/* ---------- Status polling ---------- */
+
+function startTimers() {
+  stopTimers();
+  statusTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      refreshStatus(true);
+    }
+  }, STATUS_INTERVAL);
+
+  countdownTimer = setInterval(updateCountdown, 1000);
+}
+
+function stopTimers() {
+  clearInterval(statusTimer);
+  clearInterval(countdownTimer);
+  statusTimer = 0;
+  countdownTimer = 0;
+}
+
+async function refreshStatus() {
+  if (!token) {
+    return;
+  }
+  const response = await apiRequest('/api/status');
+  if (response.status === 401) {
+    sessionExpired();
+    return;
+  }
+  if (response.offline || !response.data || !response.data.ok) {
+    const before = connected;
+    markConnection(false);
+    if (before !== false) {
+      toast('Lost the connection to the PC. Retrying…', 'error');
+    }
+    return;
+  }
+  markConnection(true);
+  applyStatus(response.data);
+}
+
+function markConnection(isConnected) {
+  connected = isConnected;
+  el.connectionDot.classList.toggle('connected', isConnected);
+  el.connectionDot.classList.toggle('disconnected', !isConnected);
+  el.connectionDot.setAttribute(
+    'aria-label',
+    isConnected ? 'Connected to the PC' : 'Disconnected from the PC'
+  );
+  el.connectionText.textContent = isConnected ? 'Online' : 'Offline';
+}
+
+function applyStatus(data) {
+  status = data;
+
+  // Header.
+  el.machineName.textContent = data.machine || 'PC';
+  el.machineUser.textContent = data.user ? 'User: ' + data.user : 'Mando';
+  const security = data.security || {};
+  el.safeModeBanner.hidden = !security.safe_mode;
+
+  // Power and network.
+  const power = data.power || {};
+  el.powerBattery.textContent = formatBattery(power);
+  el.powerAc.textContent = formatPowerSource(power);
+  el.powerNetwork.textContent = formatNetwork(data.network || {});
+  el.powerUptime.textContent = formatDuration(data.uptime_s);
+
+  // Pending shutdown with countdown.
+  if (security.shutdown_pending) {
+    const left = Number(security.seconds_left);
+    const seconds = Number.isFinite(left) ? left : 20;
+    shutdownEnd = Date.now() + seconds * 1000;
+    el.pendingShutdown.hidden = false;
+    updateCountdown();
+  } else {
+    shutdownEnd = 0;
+    el.pendingShutdown.hidden = true;
+  }
+
+  // Button and app availability.
+  updateActionButtons(data);
+
+  // Mirror monitor chips (need status.monitors).
+  updateMonitorChips();
+
+  // The QR card needs the network IP from the status to build the link.
+  loadQrCard();
+}
+
+function formatBattery(power) {
+  const percent = power.battery_pct;
+  const hasPercent = typeof percent === 'number' && Number.isFinite(percent);
+  if (!hasPercent) {
+    return power.charging === true ? 'Charging' : '—';
+  }
+  const text = percent + '%';
+  return power.charging === true ? text + ' (charging)' : text;
+}
+
+function formatPowerSource(power) {
+  if (power.ac_connected === true) {
+    return 'Plugged in';
+  }
+  if (power.ac_connected === false) {
+    return 'On battery';
+  }
+  return '—';
+}
+
+function formatNetwork(network) {
+  const parts = [];
+  if (network.ssid) {
+    parts.push(network.ssid);
+  }
+  if (network.ip) {
+    parts.push(network.ip);
+  }
+  if (network.online === false) {
+    parts.push('offline');
+  }
+  return parts.length ? parts.join(' · ') : '—';
+}
+
+function formatDuration(seconds) {
+  const total = Number(seconds);
+  if (!Number.isFinite(total) || total < 0) {
+    return '—';
+  }
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor((total % 86400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  if (days > 0) {
+    return days + ' d ' + hours + ' h';
+  }
+  if (hours > 0) {
+    return hours + ' h ' + minutes + ' min';
+  }
+  return minutes + ' min';
+}
+
+function updateCountdown() {
+  if (!shutdownEnd) {
+    return;
+  }
+  const left = Math.max(0, Math.ceil((shutdownEnd - Date.now()) / 1000));
+  el.countdown.textContent = String(left);
+  if (left <= 0) {
+    shutdownEnd = 0;
+    // The countdown is over: hide the panel and confirm with the server.
+    el.pendingShutdown.hidden = true;
+    setTimeout(() => refreshStatus(true), 1500);
+  }
+}
+
+/* Enables or disables actions according to `status.actions` and safe mode. */
+function updateActionButtons(data) {
+  const actions = Array.isArray(data.actions) ? data.actions : null;
+  const safeMode = !!(data.security && data.security.safe_mode);
+  const blockedBySafeMode = ['shutdown', 'restart', 'sleep', 'sign_out', 'lock'];
+
+  $$('[data-action]').forEach((button) => {
+    const action = button.dataset.action;
+    if (action === 'move_mouse' || action === 'click' || action === 'media') {
+      // Mouse and media keys are not announced in `actions`; they are always allowed.
+      button.disabled = false;
+      return;
+    }
+    let allowed = actions ? actions.indexOf(action) !== -1 : true;
+    if (safeMode && blockedBySafeMode.indexOf(action) !== -1) {
+      allowed = false;
+    }
+    button.disabled = !allowed;
+    if (allowed) {
+      button.removeAttribute('title');
+    } else {
+      button.title = (safeMode && blockedBySafeMode.indexOf(action) !== -1)
+        ? 'Safe mode'
+        : 'Action not available on this PC';
+    }
+  });
+
+  const openUrlAvailable = actions ? actions.indexOf('open_url') !== -1 : true;
+  const urlButton = el.openUrlForm.querySelector('button');
+  if (urlButton) {
+    urlButton.disabled = !openUrlAvailable;
+  }
+
+  renderApps(data);
+}
+
+/* ---------- Apps ---------- */
+
+function renderApps(data) {
+  const apps = Array.isArray(data.apps) ? data.apps : [];
+  const available = Array.isArray(data.actions)
+    ? data.actions.indexOf('open_app') !== -1
+    : true;
+
+  // Signature to avoid repainting (and losing focus) when the list has not changed.
+  const signature = JSON.stringify(apps.map((app) => [app && app.id, app && app.name]));
+  if (signature === appsSignature) {
+    return;
+  }
+  appsSignature = signature;
+
+  el.appList.textContent = '';
+  el.appsEmpty.hidden = apps.length > 0;
+
+  apps.forEach((app) => {
+    if (!app || !app.id) {
+      return;
+    }
+    const name = String(app.name || app.id);
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'app-button';
+    button.disabled = !available;
+    button.setAttribute('aria-label', 'Open ' + name + ' on the PC');
+
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('class', 'icon');
+    icon.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#i-app');
+    icon.appendChild(use);
+
+    const label = document.createElement('span');
+    label.textContent = name;
+
+    button.append(icon, label);
+    button.addEventListener('click', () => {
+      runAction('open_app', { app: app.id });
+    });
+    el.appList.appendChild(button);
+  });
+}
+
+function openUrlOnPc(event) {
+  event.preventDefault();
+  let value = el.urlInput.value.trim();
+  if (!value) {
+    toast('Enter a web address.', 'error');
+    el.urlInput.focus();
+    return;
+  }
+  if (!/^https?:\/\//i.test(value)) {
+    value = 'https://' + value;
+  }
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      throw new Error('protocol');
+    }
+  } catch (error) {
+    toast('Invalid address: it must start with http:// or https://.', 'error');
+    el.urlInput.focus();
+    return;
+  }
+  runAction('open_url', { url: value });
+}
+
+/* ---------- Actions ---------- */
+
+/* Extra parameters the server expects for the pressed button. */
+function buttonParams(button) {
+  const data = button.dataset;
+  const params = {};
+  if (data.key) {
+    params.key = data.key;
+  }
+  if (data.button) {
+    params.button = data.button;
+  }
+  if (data.dx !== undefined) {
+    params.dx = Number(data.dx);
+  }
+  if (data.dy !== undefined) {
+    params.dy = Number(data.dy);
+  }
+  if (data.action === 'shutdown' || data.action === 'restart') {
+    params.confirm = true;
+    params.seconds = 20;
+  }
+  if (data.action === 'sleep' || data.action === 'sign_out') {
+    params.confirm = true;
+  }
+  return params;
+}
+
+function onActionClick(event) {
+  const button = event.currentTarget;
+  if (button.disabled) {
+    return;
+  }
+  // Destructive actions: first tap asks for confirmation, second one runs it.
+  if (button.dataset.confirm === 'yes' && button.dataset.waiting !== 'yes') {
+    requestConfirmation(button);
+    return;
+  }
+  cancelConfirmation(button);
+  runAction(button.dataset.action, buttonParams(button));
+}
+
+function requestConfirmation(button) {
+  $$('.action.waiting').forEach((other) => cancelConfirmation(other));
+  const label = button.dataset.label || 'this action';
+  button.dataset.waiting = 'yes';
+  button.classList.add('waiting');
+  button.setAttribute('aria-label', 'Are you sure? Tap again to ' + label.toLowerCase());
+  button._timer = setTimeout(() => cancelConfirmation(button), CONFIRM_TIMEOUT);
+  toast('Tap again to confirm: ' + label.toLowerCase(), 'warning');
+}
+
+function cancelConfirmation(button) {
+  if (!button) {
+    return;
+  }
+  clearTimeout(button._timer);
+  delete button.dataset.waiting;
+  button.classList.remove('waiting');
+  if (button.dataset.label) {
+    button.setAttribute('aria-label', button.dataset.label);
+  }
+}
+
+/* Sends POST /api/action and shows the result. Returns true if the server said ok. */
+async function runAction(action, params) {
+  if (!token) {
+    return false;
+  }
+  const body = Object.assign({ action: action }, params || {});
+  const response = await apiRequest('/api/action', { method: 'POST', body: body });
+
+  if (response.status === 401) {
+    sessionExpired();
+    return false;
+  }
+
+  const data = response.data || {};
+  if (response.offline) {
+    markConnection(false);
+    toast('Could not reach the PC.', 'error');
+    return false;
+  }
+  markConnection(true);
+  toast(responseText(response), data.ok ? 'ok' : 'error');
+
+  // Refresh the status: a shutdown shows the countdown and a cancel removes it.
+  refreshStatus(true);
+  return data.ok === true;
+}
+
+/* ---------- Local preferences (help, sensitivity) ---------- */
+
+function readPreference(key) {
+  try {
+    return window.localStorage.getItem(key);
+  } catch (error) {
+    return null;
+  }
+}
+
+function savePreference(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (error) {
+    // No storage: the preference is lost, no big deal.
+  }
+}
+
+/* ---------- Touchpad: the phone as a remote ---------- */
+
+const TOUCHPAD_HINT_BASE = 'Drag a finger to move the cursor';
+const TOUCHPAD_HINT_AIR = 'Air mode on · tilt the phone or calibrate';
+
+let touchpadClassTimer = 0;
+let airPermissionPending = false;
+
+function initTouchpad() {
+  el.touchpadHint.textContent = TOUCHPAD_HINT_BASE;
+  el.touchpad.addEventListener('pointerdown', onTouchpadDown);
+  el.touchpad.addEventListener('pointermove', onTouchpadMove);
+  el.touchpad.addEventListener('pointerup', onTouchpadUp);
+  el.touchpad.addEventListener('pointercancel', onTouchpadUp);
+  el.touchpad.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  // If the browser pauses the page, release any drag in progress.
+  window.addEventListener('blur', cancelTouchGestures);
+}
+
+/* Collapsible gesture help: remembers whether it was open. */
+function initTouchpadHelp() {
+  const stored = readPreference(TOUCHPAD_HELP_KEY);
+  if (stored === 'open') {
+    el.touchpadHelp.open = true;
+  } else if (stored === 'closed') {
+    el.touchpadHelp.open = false;
+  }
+  el.touchpadHelp.addEventListener('toggle', () => {
+    savePreference(TOUCHPAD_HELP_KEY, el.touchpadHelp.open ? 'open' : 'closed');
+  });
+}
+
+function vibrate(milliseconds) {
+  try {
+    if (navigator.vibrate) {
+      navigator.vibrate(milliseconds);
+    }
+  } catch (error) {
+    // Vibration unavailable: no problem.
+  }
+}
+
+function averageY() {
+  let sum = 0;
+  touchpad.pointers.forEach((point) => {
+    sum += point.y;
+  });
+  return sum / Math.max(1, touchpad.pointers.size);
+}
+
+function showTouchpadStatus(text, fixed) {
+  clearTimeout(touchpadStatusTimer);
+  el.touchpadStatus.textContent = text;
+  if (text && !fixed) {
+    touchpadStatusTimer = setTimeout(() => {
+      if (el.touchpadStatus.textContent === text) {
+        el.touchpadStatus.textContent = '';
+      }
+    }, 900);
+  }
+}
+
+function onTouchpadDown(event) {
+  if (!token) {
+    return;
+  }
+  event.preventDefault();
+  try {
+    el.touchpad.setPointerCapture(event.pointerId);
+  } catch (error) {
+    // Without capture the gesture still works inside the pad.
+  }
+
+  const now = Date.now();
+  touchpad.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (touchpad.pointers.size === 1) {
+    touchpad.gesture = 'pending';
+    touchpad.startX = event.clientX;
+    touchpad.startY = event.clientY;
+    touchpad.startT = now;
+    touchpad.moved = false;
+    touchpad.pending = { dx: 0, dy: 0 };
+    vibrate(8);
+
+    // Long press: start drag and drop.
+    clearTimeout(touchpad.longPressTimer);
+    touchpad.longPressTimer = setTimeout(() => {
+      if (touchpad.pointers.size === 1 && touchpad.gesture === 'pending') {
+        startDrag();
+      }
+    }, HOLD_MS);
+  } else if (touchpad.pointers.size === 2) {
+    clearTimeout(touchpad.longPressTimer);
+    if (touchpad.gesture === 'drag') {
+      endDrag();
+    }
+    touchpad.gesture = 'two_finger';
+    touchpad.pending = { dx: 0, dy: 0 };
+    touchpad.twoFinger = {
+      startY: averageY(),
+      lastY: averageY(),
+      startT: now,
+      moved: false,
+      accumulated: 0
+    };
+  }
+}
+
+function onTouchpadMove(event) {
+  if (!touchpad.pointers.has(event.pointerId)) {
+    return;
+  }
+  event.preventDefault();
+  const previous = touchpad.pointers.get(event.pointerId);
+
+  // Two fingers: scroll up/down. The current position of each finger is enough.
+  if (touchpad.gesture === 'two_finger') {
+    touchpad.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const y = averageY();
+    const delta = y - touchpad.twoFinger.lastY;
+    touchpad.twoFinger.lastY = y;
+    if (Math.abs(y - touchpad.twoFinger.startY) > 6) {
+      touchpad.twoFinger.moved = true;
+    }
+    if (touchpad.twoFinger.moved) {
+      touchpad.twoFinger.accumulated += delta / PX_PER_WHEEL_STEP;
+      const notches = Math.trunc(touchpad.twoFinger.accumulated);
+      if (notches !== 0) {
+        touchpad.twoFinger.accumulated -= notches;
+        sendControl('scroll', { dy: clamp(notches, POINTER_LIMIT) });
+        showTouchpadStatus('Scrolling…', true);
+      }
+    }
+    return;
+  }
+
+  // getCoalescedEvents() returns the samples the browser grouped into this
+  // event: they are all summed so no movement is lost between frames.
+  const samples = typeof event.getCoalescedEvents === 'function'
+    ? event.getCoalescedEvents()
+    : [];
+  const list = samples && samples.length ? samples : [event];
+  let lastX = previous.x;
+  let lastY = previous.y;
+  for (let i = 0; i < list.length; i += 1) {
+    const x = list[i].clientX;
+    const y = list[i].clientY;
+    const dx = x - lastX;
+    const dy = y - lastY;
+    lastX = x;
+    lastY = y;
+
+    if (touchpad.gesture !== 'pending' && touchpad.gesture !== 'move' && touchpad.gesture !== 'drag') {
+      continue;
+    }
+    // Threshold: below the minimum movement it still counts as a tap.
+    if (!touchpad.moved) {
+      const travel = Math.abs(x - touchpad.startX) + Math.abs(y - touchpad.startY);
+      if (travel > MOVE_THRESHOLD) {
+        touchpad.moved = true;
+        clearTimeout(touchpad.longPressTimer);
+        if (touchpad.gesture === 'pending') {
+          touchpad.gesture = 'move';
+        }
+      }
+    }
+    if (touchpad.moved) {
+      accumulateMovement(dx, dy);
+    }
+  }
+  touchpad.pointers.set(event.pointerId, { x: lastX, y: lastY });
+}
+
+function onTouchpadUp(event) {
+  if (!touchpad.pointers.has(event.pointerId)) {
+    return;
+  }
+  event.preventDefault();
+  touchpad.pointers.delete(event.pointerId);
+  const now = Date.now();
+  const duration = now - touchpad.startT;
+
+  if (touchpad.gesture === 'drag') {
+    endDrag();
+    touchpad.gesture = 'ignore';
+  } else if (touchpad.gesture === 'two_finger') {
+    if (!touchpad.twoFinger.moved && now - touchpad.twoFinger.startT < TAP_MAX_MS) {
+      sendControl('click', { button: 'right' });
+      vibrate(10);
+      showTouchpadStatus('Right click');
+    } else if (touchpad.twoFinger.moved) {
+      showTouchpadStatus('');
+    }
+    touchpad.gesture = 'ignore';
+  } else if (touchpad.gesture === 'move') {
+    flushPendingMovement();
+    touchpad.gesture = 'ignore';
+  } else if (touchpad.gesture === 'pending') {
+    clearTimeout(touchpad.longPressTimer);
+    if (duration < TAP_MAX_MS) {
+      sendControl('click', { button: 'left' });
+      vibrate(10);
+      showTouchpadStatus('Left click');
+    }
+    touchpad.gesture = 'ignore';
+  }
+
+  if (touchpad.pointers.size === 0) {
+    clearTimeout(touchpad.longPressTimer);
+    flushPendingMovement();
+    touchpad.gesture = null;
+    touchpad.pending = { dx: 0, dy: 0 };
+    clearTimeout(touchpadClassTimer);
+    el.touchpad.classList.remove('moving', 'dragging');
+  }
+}
+
+function startDrag() {
+  touchpad.gesture = 'drag';
+  touchpad.moved = true;
+  touchpad.pending = { dx: 0, dy: 0 };
+  sendControl('mouse_down', { button: 'left' });
+  vibrate(18);
+  el.touchpad.classList.add('dragging');
+  showTouchpadStatus('Dragging…', true);
+}
+
+function endDrag() {
+  // The pending delta goes before the "release" so it does not drop at the old spot.
+  flushPendingMovement();
+  sendControl('mouse_up', { button: 'left' });
+  el.touchpad.classList.remove('dragging');
+  showTouchpadStatus('');
+}
+
+/* Accumulates finger movement in cursor pixels and asks for one send per frame. */
+function accumulateMovement(dx, dy) {
+  if (!dx && !dy) {
+    return;
+  }
+  touchpad.pending.dx = clamp(touchpad.pending.dx + dx * TOUCHPAD_GAIN, POINTER_LIMIT);
+  touchpad.pending.dy = clamp(touchpad.pending.dy + dy * TOUCHPAD_GAIN, POINTER_LIMIT);
+  schedulePointerSend();
+}
+
+function schedulePointerSend() {
+  if (pointerFrame || !token) {
+    return;
+  }
+  pointerFrame = window.requestAnimationFrame(processPointerFrame);
+}
+
+/* Once per frame at most: sends the accumulated delta if there is room in flight. */
+function processPointerFrame() {
+  pointerFrame = 0;
+  if (!token) {
+    touchpad.pending = { dx: 0, dy: 0 };
+    return;
+  }
+  // Control actions (click, down, up…) go first so the gesture is not reordered;
+  // movements wait for the next frame.
+  if (controlPending > 0 || pointerInFlight >= MAX_POINTER_IN_FLIGHT) {
+    schedulePointerSend();
+    return;
+  }
+  const dx = Math.round(touchpad.pending.dx);
+  const dy = Math.round(touchpad.pending.dy);
+  touchpad.pending = { dx: 0, dy: 0 };
+  if (!dx && !dy) {
+    return;
+  }
+  sendPointerMove(dx, dy);
+}
+
+/* Sends a move_mouse without waiting for the response: never blocks the finger. */
+function sendPointerMove(dx, dy) {
+  if (!token) {
+    return;
+  }
+  pointerInFlight += 1;
+  const promise = sendRawAction({
+    action: 'move_mouse',
+    dx: clamp(dx, POINTER_LIMIT),
+    dy: clamp(dy, POINTER_LIMIT)
+  });
+  lastPointerPromise = promise.catch(() => {});
+  promise.finally(() => {
+    pointerInFlight = Math.max(0, pointerInFlight - 1);
+  });
+  el.touchpad.classList.add('moving');
+  clearTimeout(touchpadClassTimer);
+  touchpadClassTimer = setTimeout(() => {
+    el.touchpad.classList.remove('moving');
+  }, 250);
+}
+
+/* Sends the pending delta right now (the drag uses it before releasing). */
+function flushPendingMovement() {
+  if (pointerFrame) {
+    window.cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+  }
+  const dx = Math.round(touchpad.pending.dx);
+  const dy = Math.round(touchpad.pending.dy);
+  touchpad.pending = { dx: 0, dy: 0 };
+  if (dx || dy) {
+    sendPointerMove(dx, dy);
+  }
+}
+
+/* Cancels gestures (when changing tabs or losing focus). */
+function cancelTouchGestures() {
+  clearTimeout(touchpad.longPressTimer);
+  clearTimeout(touchpadClassTimer);
+  if (pointerFrame) {
+    window.cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+  }
+  if (touchpad.gesture === 'drag') {
+    sendControl('mouse_up', { button: 'left' });
+  }
+  touchpad.pointers.clear();
+  touchpad.gesture = null;
+  touchpad.pending = { dx: 0, dy: 0 };
+  if (el.touchpad) {
+    el.touchpad.classList.remove('moving', 'dragging');
+  }
+  showTouchpadStatus('');
+}
+
+/* ---------- Sending to the server ---------- */
+
+function clamp(value, cap) {
+  return Math.max(-cap, Math.min(cap, value));
+}
+
+/* Control actions (click, scroll, down, up): internal chain to respect the
+   logical order, but never blocking the interface. */
+function sendControl(action, params) {
+  if (!token) {
+    return;
+  }
+  controlPending += 1;
+  controlChain = controlChain
+    .catch(() => {})
+    .then(() => {
+      // First the accumulated movement, so the click/gesture arrives afterwards.
+      flushPendingMovement();
+      return lastPointerPromise.catch(() => {});
+    })
+    .then(() => {
+      if (!token) {
+        return null;
+      }
+      return sendRawAction(Object.assign({ action: action }, params || {}));
+    })
+    .catch(() => {})
+    .finally(() => {
+      controlPending = Math.max(0, controlPending - 1);
+      schedulePointerSend();
+    });
+}
+
+/* POST /api/action with X-Token, without waiting for the response body. */
+async function sendRawAction(body) {
+  try {
+    const response = await fetch('/api/action', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Token': token
+      },
+      body: JSON.stringify(body)
+    });
+    if (response.status === 401) {
+      sessionExpired();
+      return response;
+    }
+    if (response.status === 429) {
+      touchpad.pending = { dx: 0, dy: 0 };
+      warnPointer('Too many requests. Wait a moment.', 'warning');
+      return response;
+    }
+    if (response.status === 403) {
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      warnPointer((data && data.error) || 'Action blocked by safe mode.', 'error');
+      return response;
+    }
+    if (response.status >= 500) {
+      warnPointer('The PC could not process the command.', 'error');
+    }
+    if (connected !== true) {
+      markConnection(true);
+    }
+    return response;
+  } catch (error) {
+    // No network: discard what is pending so a useless queue is not carried over.
+    touchpad.pending = { dx: 0, dy: 0 };
+    warnPointer('Could not move the pointer. Check the connection.', 'error');
+    throw error;
+  }
+}
+
+function warnPointer(text, type) {
+  const now = Date.now();
+  if (now - lastPointerWarning < 4000) {
+    return;
+  }
+  lastPointerWarning = now;
+  toast(text, type || 'error');
+}
+
+/* ---------- Air mode (gyroscope) ---------- */
+
+function initAirMode() {
+  if (typeof window.DeviceOrientationEvent === 'undefined') {
+    el.airMode.hidden = true;
+    return;
+  }
+  el.airMode.hidden = false;
+
+  const stored = Number(readPreference(AIR_SENSITIVITY_KEY));
+  if (Number.isFinite(stored) && stored >= 0.5 && stored <= 3) {
+    airSensitivity = stored;
+  }
+  el.airSensitivity.value = String(airSensitivity);
+  updateAirText();
+
+  el.airModeToggle.addEventListener('click', toggleAirMode);
+  el.airCalibrate.addEventListener('click', calibrateAir);
+  el.airSensitivity.addEventListener('input', () => {
+    airSensitivity = Number(el.airSensitivity.value) || 1.2;
+    updateAirText();
+    savePreference(AIR_SENSITIVITY_KEY, String(airSensitivity));
+  });
+}
+
+function updateAirText() {
+  const text = airSensitivity.toFixed(1) + '×';
+  el.airSensitivityValue.textContent = text;
+  el.airSensitivity.setAttribute('aria-valuetext', text);
+}
+
+/* iOS requires asking for permission inside the user gesture. */
+function requestOrientationPermission() {
+  try {
+    const DOE = window.DeviceOrientationEvent;
+    if (DOE && typeof DOE.requestPermission === 'function') {
+      return DOE.requestPermission().then(
+        (result) => (result === 'granted' ? 'granted' : 'denied'),
+        () => 'error'
+      );
+    }
+  } catch (error) {
+    return Promise.resolve('error');
+  }
+  return Promise.resolve('granted');
+}
+
+async function toggleAirMode() {
+  if (airPermissionPending) {
+    return;
+  }
+  if (airActive) {
+    disableAirMode();
+    return;
+  }
+  airPermissionPending = true;
+  el.airModeToggle.disabled = true;
+  try {
+    const permission = await requestOrientationPermission();
+    if (permission === 'granted') {
+      enableAirMode();
+    } else if (permission === 'denied') {
+      toast('You did not allow the gyroscope.', 'error');
+    } else {
+      toast('Could not turn on air mode in this browser.', 'error');
+    }
+  } finally {
+    airPermissionPending = false;
+    el.airModeToggle.disabled = false;
+  }
+}
+
+function enableAirMode() {
+  if (airActive) {
+    return;
+  }
+  airActive = true;
+  airBaseBeta = null;
+  airBaseGamma = null;
+  airBeta = null;
+  airGamma = null;
+  window.addEventListener('deviceorientation', onOrientation);
+  updateAirSwitch(true);
+  el.airModeControls.hidden = false;
+  el.touchpadHint.textContent = TOUCHPAD_HINT_AIR;
+  toast('Air mode on.', 'ok');
+
+  // If the browser sends no data (e.g. desktop), it turns itself off.
+  clearTimeout(airNoDataTimer);
+  airNoDataTimer = setTimeout(() => {
+    if (airActive && airBeta === null) {
+      disableAirMode();
+      toast('This browser is not sending gyroscope data.', 'error');
+    }
+  }, 2500);
+}
+
+function disableAirMode() {
+  if (!airActive) {
+    return;
+  }
+  airActive = false;
+  clearTimeout(airNoDataTimer);
+  window.removeEventListener('deviceorientation', onOrientation);
+  updateAirSwitch(false);
+  if (el.airModeControls) {
+    el.airModeControls.hidden = true;
+  }
+  if (el.touchpadHint) {
+    el.touchpadHint.textContent = TOUCHPAD_HINT_BASE;
+  }
+}
+
+function updateAirSwitch(isOn) {
+  el.airModeToggle.setAttribute('aria-checked', isOn ? 'true' : 'false');
+  el.airMode.classList.toggle('on', isOn);
+}
+
+function calibrateWith(beta, gamma) {
+  airBaseBeta = beta;
+  airBaseGamma = gamma;
+  airLastBeta = beta;
+  airLastGamma = gamma;
+}
+
+function calibrateAir() {
+  if (!airActive) {
+    return;
+  }
+  if (airBeta === null) {
+    toast('No gyroscope data yet.', 'warning');
+    return;
+  }
+  // Take the current posture as "center": from here on, tilting moves.
+  calibrateWith(airBeta, airGamma);
+  vibrate(12);
+  toast('Air mode calibrated.', 'ok');
+}
+
+function onOrientation(event) {
+  if (!airActive) {
+    return;
+  }
+  const beta = Number(event.beta);
+  const gamma = Number(event.gamma);
+  if (!Number.isFinite(beta) || !Number.isFinite(gamma)) {
+    return;
+  }
+  airBeta = beta;
+  airGamma = gamma;
+  clearTimeout(airNoDataTimer);
+
+  if (airBaseBeta === null) {
+    calibrateWith(beta, gamma);
+    return;
+  }
+
+  const dGamma = Math.abs(gamma - airLastGamma) <= AIR_DEAD_ZONE ? 0 : gamma - airLastGamma;
+  const dBeta = Math.abs(beta - airLastBeta) <= AIR_DEAD_ZONE ? 0 : beta - airLastBeta;
+  if (!dGamma && !dBeta) {
+    return;
+  }
+  if (dGamma) {
+    airLastGamma = gamma;
+  }
+  if (dBeta) {
+    airLastBeta = beta;
+  }
+
+  const dx = clamp(Math.round(dGamma * AIR_GAIN * airSensitivity), POINTER_LIMIT);
+  const dy = clamp(Math.round(dBeta * AIR_GAIN * airSensitivity), POINTER_LIMIT);
+  if (dx || dy) {
+    touchpad.pending.dx = clamp(touchpad.pending.dx + dx, POINTER_LIMIT);
+    touchpad.pending.dy = clamp(touchpad.pending.dy + dy, POINTER_LIMIT);
+    schedulePointerSend();
+  }
+}
+
+/* ---------- Mirror: live PC screen ---------- */
+
+function initMirror() {
+  // Active image of the double buffer.
+  mirror.activeImage = el.mirrorImage;
+
+  // Monitor remembered between visits.
+  const stored = Number(readPreference(MIRROR_MONITOR_KEY));
+  if (Number.isFinite(stored) && stored >= 1) {
+    mirror.monitor = Math.trunc(stored);
+    mirror.monitorChosen = true;
+  }
+
+  // Collapsible help: remembers whether it was open, like the touchpad one.
+  if (el.mirrorHelp) {
+    const help = readPreference(MIRROR_HELP_KEY);
+    if (help === 'open') {
+      el.mirrorHelp.open = true;
+    } else if (help === 'closed') {
+      el.mirrorHelp.open = false;
+    }
+    el.mirrorHelp.addEventListener('toggle', () => {
+      savePreference(MIRROR_HELP_KEY, el.mirrorHelp.open ? 'open' : 'closed');
+    });
+  }
+
+  // Monitor chips (delegation: repainted when the status changes).
+  el.monitorChips.addEventListener('click', (event) => {
+    const chip = event.target.closest('.monitor-chip');
+    if (!chip) {
+      return;
+    }
+    const index = Number(chip.dataset.monitor);
+    if (!Number.isFinite(index) || index === mirror.monitor) {
+      return;
+    }
+    mirror.monitor = index;
+    mirror.monitorChosen = true;
+    savePreference(MIRROR_MONITOR_KEY, String(index));
+    updateMonitorChips();
+    restartStream();
+  });
+
+  // Fullscreen.
+  el.mirrorFullscreen.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', updateFullscreenButton);
+
+  // Gestures over the mirror.
+  el.mirrorFrame.addEventListener('pointerdown', onMirrorDown);
+  el.mirrorFrame.addEventListener('pointermove', onMirrorMove);
+  el.mirrorFrame.addEventListener('pointerup', onMirrorUp);
+  el.mirrorFrame.addEventListener('pointercancel', onMirrorUp);
+  el.mirrorFrame.addEventListener('contextmenu', (event) => event.preventDefault());
+
+  // Keyboard.
+  el.keyboardToggle.addEventListener('click', toggleKeyboard);
+  el.keyboardClose.addEventListener('click', closeKeyboard);
+  el.keyboardInput.addEventListener('input', onKeyboardInput);
+  el.keyboardInput.addEventListener('keydown', onKeyboardKeydown);
+  el.quickKeys.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-key]');
+    if (!button) {
+      return;
+    }
+    queueKey(button.dataset.key);
+  });
+
+  // If the window loses focus mid-gesture, it is cancelled cleanly.
+  window.addEventListener('blur', () => {
+    if (mirror.gesture || mirror.pressing) {
+      cancelMirrorGesture();
+    }
+  });
+}
+
+/* ----- Monitor chips ----- */
+
+function updateMonitorChips() {
+  const monitorBefore = mirror.monitor;
+  const monitors = status && Array.isArray(status.monitors) ? status.monitors : [];
+  const list = monitors.filter((monitor) => monitor && Number.isFinite(Number(monitor.index)));
+
+  // With zero or one monitor there is nothing to choose.
+  el.monitorChips.hidden = list.length < 2;
+
+  // If the user has not chosen yet, use the primary monitor (the taskbar one);
+  // same if the chosen one no longer exists.
+  if (list.length === 0) {
+    mirror.monitor = 1;
+  } else if (!mirror.monitorChosen || !list.some((monitor) => Number(monitor.index) === mirror.monitor)) {
+    const primary = list.find((monitor) => monitor.primary === true);
+    mirror.monitor = Number((primary || list[0]).index);
+  }
+
+  el.monitorChips.textContent = '';
+  list.forEach((monitor) => {
+    const index = Number(monitor.index);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'monitor-chip';
+    chip.dataset.monitor = String(index);
+    chip.setAttribute('aria-pressed', index === mirror.monitor ? 'true' : 'false');
+    chip.setAttribute('aria-label', 'View monitor ' + index + (monitor.primary ? ' (primary)' : ''));
+    chip.textContent = String(index);
+    el.monitorChips.appendChild(chip);
+  });
+
+  // If the chosen monitor changed and the loop is active, it must start over.
+  if (monitorBefore !== mirror.monitor && mirror.active) {
+    restartStream();
+  }
+}
+
+/* ----- /api/stream loop (one request per frame, no overlap) ----- */
+
+function startStream() {
+  if (!token || mirror.active || tab !== 'mirror' || document.visibilityState !== 'visible') {
+    return;
+  }
+  mirror.active = true;
+  mirror.failures = 0;
+  mirror.cycles = [];
+  mirror.fpsCycles = [];
+  showMirrorNotice('Connecting to the screen…');
+  updateFps(0);
+  requestFrame();
+}
+
+function stopStream() {
+  if (!mirror.active) {
+    return;
+  }
+  mirror.active = false;
+  clearTimeout(mirror.timer);
+  mirror.timer = 0;
+  if (mirror.abortController) {
+    try {
+      mirror.abortController.abort();
+    } catch (error) {
+      /* nothing */
+    }
+    mirror.abortController = null;
+  }
+  releaseMirrorUrl();
+  cancelMirrorGesture();
+  updateFps(0);
+}
+
+function restartStream() {
+  stopStream();
+  startStream();
+}
+
+function releaseMirrorUrl() {
+  if (mirror.currentUrl) {
+    URL.revokeObjectURL(mirror.currentUrl);
+    mirror.currentUrl = '';
+  }
+}
+
+async function requestFrame() {
+  if (!mirror.active || !token) {
+    return;
+  }
+  const controller = new AbortController();
+  mirror.abortController = controller;
+  const start = performance.now();
+  try {
+    const query = '/api/stream?monitor=' + mirror.monitor +
+      '&width=' + mirror.width + '&quality=' + mirror.quality + '&_=' + Date.now();
+    const response = await fetch(query, {
+      headers: { 'X-Token': token },
+      cache: 'no-store',
+      signal: controller.signal
+    });
+    if (!mirror.active) {
+      return;
+    }
+    if (response.status === 401) {
+      stopStream();
+      sessionExpired();
+      return;
+    }
+    if (!response.ok) {
+      throw new Error('stream ' + response.status);
+    }
+    const blob = await response.blob();
+    if (!mirror.active) {
+      return;
+    }
+    if (!blob.size) {
+      throw new Error('empty frame');
+    }
+    await paintFrame(blob);
+    if (!mirror.active) {
+      return;
+    }
+
+    // The next frame is only requested once the previous one is painted: the delay does not pile up.
+    const cycle = performance.now() - start;
+    mirror.lastCycle = cycle;
+    mirror.cycles.push(cycle);
+    if (mirror.cycles.length > CYCLE_WINDOW) {
+      mirror.cycles.shift();
+    }
+    mirror.failures = 0;
+    adjustStreamQuality();
+    hideMirrorNotice();
+    updateFps(cycle);
+    if (mirror.active) {
+      mirror.timer = setTimeout(requestFrame, 0);
+    }
+  } catch (error) {
+    if (error && error.name === 'AbortError') {
+      return;
+    }
+    if (!mirror.active) {
+      return;
+    }
+    mirror.failures += 1;
+    showMirrorNotice(mirror.failures > 1
+      ? 'Lost the connection to the screen. Retrying…'
+      : 'Connecting to the screen…');
+    updateFps(0);
+    mirror.timer = setTimeout(requestFrame, 2000);
+  }
+}
+
+/* Paints a frame on the hidden image and shows it once it is ready: that way
+   the white gap between frames is never visible (double buffer). */
+function paintFrame(blob) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const previous = mirror.currentUrl;
+    const active = mirror.activeImage || el.mirrorImage;
+    const image = active === el.mirrorImage ? el.mirrorImageBuffer : el.mirrorImage;
+    let finished = false;
+
+    const finish = () => {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      image.removeEventListener('load', finish);
+      image.removeEventListener('error', finish);
+      // Buffer swap: the new image covers the previous one.
+      if (image.naturalWidth > 0) {
+        active.classList.add('mirror-image--hidden');
+        image.classList.remove('mirror-image--hidden');
+        mirror.activeImage = image;
+      }
+      mirror.currentUrl = url;
+      // The previous URL is released once the browser no longer needs it.
+      if (previous && previous !== url) {
+        setTimeout(() => URL.revokeObjectURL(previous), 1500);
+      }
+      el.mirrorOverlay.classList.add('hidden');
+      // The double buffer already covers the gap: waiting for the next screen
+      // refresh (not two) is enough to keep it smooth.
+      window.requestAnimationFrame(resolve);
+    };
+
+    image.addEventListener('load', finish);
+    image.addEventListener('error', finish);
+    image.src = url;
+    // If the browser has it cached, the load event may not fire.
+    if (image.complete && image.naturalWidth > 0) {
+      setTimeout(finish, 0);
+    }
+  });
+}
+
+/* Drops the width if the phone renders slowly; recovers it if there is headroom. */
+function adjustStreamQuality() {
+  if (mirror.cycles.length < 3) {
+    return;
+  }
+  const average = mirror.cycles.reduce((sum, value) => sum + value, 0) / mirror.cycles.length;
+  if (average > CYCLE_DOWN_MS && mirror.width > STREAM_WIDTH_LOW) {
+    mirror.width = STREAM_WIDTH_LOW;
+    mirror.quality = STREAM_QUALITY_LOW;
+    mirror.cycles = [];
+  } else if (
+    average < CYCLE_UP_MS &&
+    mirror.width < STREAM_WIDTH_HIGH &&
+    mirror.cycles.length === CYCLE_WINDOW
+  ) {
+    mirror.width = STREAM_WIDTH_HIGH;
+    mirror.quality = STREAM_QUALITY_HIGH;
+    mirror.cycles = [];
+  }
+}
+
+function updateFps(cycle) {
+  if (!cycle) {
+    el.mirrorFps.textContent = mirror.active ? 'Connecting…' : 'Paused';
+    el.mirrorFps.title = '';
+    return;
+  }
+  // Average of the last cycles: the number moves less than an isolated spike.
+  mirror.fpsCycles.push(cycle);
+  if (mirror.fpsCycles.length > 6) {
+    mirror.fpsCycles.shift();
+  }
+  const average = mirror.fpsCycles.reduce((sum, value) => sum + value, 0) / mirror.fpsCycles.length;
+  const fps = Math.min(60, Math.max(1, Math.round(1000 / average)));
+  el.mirrorFps.textContent = fps + ' fps · ' + mirror.width + 'px';
+  el.mirrorFps.title = 'Average cycle: ' + Math.round(average) + ' ms';
+}
+
+function showMirrorNotice(text) {
+  el.mirrorNotice.textContent = text;
+  el.mirrorOverlay.classList.remove('hidden');
+}
+
+function hideMirrorNotice() {
+  el.mirrorOverlay.classList.add('hidden');
+}
+
+/* ----- Fullscreen ----- */
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen();
+    } else if (el.viewMirror.requestFullscreen) {
+      await el.viewMirror.requestFullscreen();
+    } else {
+      toast('This browser does not allow fullscreen.', 'warning');
+    }
+  } catch (error) {
+    toast('Could not turn on fullscreen.', 'warning');
+  }
+}
+
+function updateFullscreenButton() {
+  const isOn = document.fullscreenElement === el.viewMirror;
+  el.mirrorFullscreen.setAttribute(
+    'aria-label',
+    isOn ? 'Exit fullscreen' : 'View the mirror fullscreen'
+  );
+  el.mirrorFullscreen.title = isOn ? 'Exit fullscreen' : 'Fullscreen';
+}
+
+/* ----- Coordinates: from the phone screen to the drawn image ----- */
+
+/* Real rectangle the image occupies (respects object-fit:contain letterboxing). */
+function drawnRect() {
+  const image = mirror.activeImage || el.mirrorImage;
+  const rect = image.getBoundingClientRect();
+  const naturalW = image.naturalWidth;
+  const naturalH = image.naturalHeight;
+  if (!naturalW || !naturalH || !rect.width || !rect.height) {
+    return { x: rect.left, y: rect.top, width: rect.width || 1, height: rect.height || 1 };
+  }
+  const scale = Math.min(rect.width / naturalW, rect.height / naturalH);
+  const width = naturalW * scale;
+  const height = naturalH * scale;
+  return {
+    x: rect.left + (rect.width - width) / 2,
+    y: rect.top + (rect.height - height) / 2,
+    width: width || 1,
+    height: height || 1
+  };
+}
+
+function normalizePoint(clientX, clientY) {
+  const rect = drawnRect();
+  return {
+    nx: Math.min(1, Math.max(0, (clientX - rect.x) / rect.width)),
+    ny: Math.min(1, Math.max(0, (clientY - rect.y) / rect.height))
+  };
+}
+
+function round3(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
+/* ----- Absolute action sending ----- */
+
+/* Moves the cursor to a normalized position: one request per frame at most,
+   and never more than MAX_POINTER_IN_FLIGHT unresolved (fire-and-forget). */
+function moveCursorAt(nx, ny) {
+  if (!token) {
+    return;
+  }
+  mirror.pendingAbs = { nx: nx, ny: ny };
+  if (mirror.absFrame) {
+    return;
+  }
+  mirror.absFrame = window.requestAnimationFrame(sendPendingAbs);
+}
+
+function sendPendingAbs() {
+  mirror.absFrame = 0;
+  if (!token || !mirror.pendingAbs) {
+    return;
+  }
+  if (mirror.absInFlight >= MAX_POINTER_IN_FLIGHT) {
+    mirror.absFrame = window.requestAnimationFrame(sendPendingAbs);
+    return;
+  }
+  const target = mirror.pendingAbs;
+  mirror.pendingAbs = null;
+  mirror.absInFlight += 1;
+  sendRawAction({
+    action: 'move_mouse_at',
+    monitor: mirror.monitor,
+    nx: round3(target.nx),
+    ny: round3(target.ny)
+  }).finally(() => {
+    mirror.absInFlight = Math.max(0, mirror.absInFlight - 1);
+  });
+}
+
+/* One-off absolute action (click_at, mouse_down_at, mouse_up_at). */
+function absAction(action, nx, ny, button) {
+  if (!token) {
+    return;
+  }
+  const body = {
+    action: action,
+    monitor: mirror.monitor,
+    nx: round3(nx),
+    ny: round3(ny)
+  };
+  if (button) {
+    body.button = button;
+  }
+  sendRawAction(body).catch(() => {});
+}
+
+/* ----- Mirror gestures ----- */
+
+function onMirrorDown(event) {
+  if (!token || mirror.keyboardOpen) {
+    return;
+  }
+  event.preventDefault();
+  try {
+    el.mirrorFrame.setPointerCapture(event.pointerId);
+  } catch (error) {
+    /* without capture the gesture still works inside the frame */
+  }
+
+  mirror.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (mirror.pointers.size === 1) {
+    const pos = normalizePoint(event.clientX, event.clientY);
+    mirror.gesture = 'pending';
+    mirror.startX = event.clientX;
+    mirror.startY = event.clientY;
+    mirror.startT = Date.now();
+    mirror.moved = false;
+    mirror.nx = pos.nx;
+    mirror.ny = pos.ny;
+    mirror.pressing = false;
+
+    // Long press: the left button goes down and the drag starts.
+    clearTimeout(mirror.longPressTimer);
+    mirror.longPressTimer = setTimeout(() => {
+      if (mirror.pointers.size === 1 && mirror.gesture === 'pending') {
+        startMirrorDrag();
+      }
+    }, HOLD_MS);
+  } else if (mirror.pointers.size === 2) {
+    clearTimeout(mirror.longPressTimer);
+    if (mirror.gesture === 'drag') {
+      endMirrorDrag();
+    }
+    mirror.gesture = 'pinch';
+    preparePinch();
+  }
+}
+
+function onMirrorMove(event) {
+  if (!mirror.pointers.has(event.pointerId)) {
+    return;
+  }
+  event.preventDefault();
+  mirror.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (mirror.gesture === 'pinch' && mirror.pointers.size >= 2) {
+    updatePinch();
+    return;
+  }
+  if (mirror.gesture !== 'pending' && mirror.gesture !== 'move' && mirror.gesture !== 'drag') {
+    return;
+  }
+
+  const pos = normalizePoint(event.clientX, event.clientY);
+  const travel = Math.abs(event.clientX - mirror.startX) + Math.abs(event.clientY - mirror.startY);
+  if (!mirror.moved && travel > MOVE_THRESHOLD) {
+    mirror.moved = true;
+    clearTimeout(mirror.longPressTimer);
+    if (mirror.gesture === 'pending') {
+      mirror.gesture = 'move'; // a sliding finger is not a click
+    }
+  }
+  if (mirror.gesture === 'drag') {
+    mirror.nx = pos.nx;
+    mirror.ny = pos.ny;
+    moveCursorAt(pos.nx, pos.ny);
+  }
+}
+
+function onMirrorUp(event) {
+  if (!mirror.pointers.has(event.pointerId)) {
+    return;
+  }
+  event.preventDefault();
+  mirror.pointers.delete(event.pointerId);
+  const now = Date.now();
+  const duration = now - mirror.startT;
+
+  if (mirror.pointers.size === 1 && mirror.gesture === 'pinch') {
+    // Lifting one finger of the pinch stops zooming and ignores the rest of the gesture.
+    mirror.gesture = 'ignore';
+    return;
+  }
+  if (mirror.pointers.size > 0) {
+    return;
+  }
+
+  if (mirror.gesture === 'drag') {
+    endMirrorDrag();
+  } else if (mirror.gesture === 'pending' && duration < TAP_MAX_MS && !mirror.moved) {
+    const pos = normalizePoint(event.clientX, event.clientY);
+    mirror.nx = pos.nx;
+    mirror.ny = pos.ny;
+    absAction('click_at', pos.nx, pos.ny, 'left');
+    vibrate(10);
+    mirror.lastTapT = now;
+  }
+  finishMirrorGesture();
+}
+
+function startMirrorDrag() {
+  mirror.gesture = 'drag';
+  mirror.moved = true;
+  mirror.pressing = true;
+  absAction('mouse_down_at', mirror.nx, mirror.ny, 'left');
+  vibrate(18);
+  el.mirrorFrame.classList.add('dragging');
+}
+
+function endMirrorDrag() {
+  if (mirror.pressing) {
+    mirror.pressing = false;
+    absAction('mouse_up_at', mirror.nx, mirror.ny, 'left');
+  }
+  el.mirrorFrame.classList.remove('dragging');
+}
+
+function finishMirrorGesture() {
+  clearTimeout(mirror.longPressTimer);
+  mirror.gesture = null;
+  mirror.pressing = false;
+  el.mirrorFrame.classList.remove('dragging');
+}
+
+function cancelMirrorGesture() {
+  clearTimeout(mirror.longPressTimer);
+  if (mirror.pressing) {
+    endMirrorDrag();
+  }
+  mirror.pointers.clear();
+  mirror.gesture = null;
+  mirror.pendingAbs = null;
+  if (mirror.absFrame) {
+    window.cancelAnimationFrame(mirror.absFrame);
+    mirror.absFrame = 0;
+  }
+  el.mirrorFrame.classList.remove('dragging');
+}
+
+/* ----- Pinch: inspection zoom and pan ----- */
+
+function preparePinch() {
+  const points = Array.from(mirror.pointers.values());
+  if (points.length < 2) {
+    return;
+  }
+  mirror.pinchDist = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) || 1;
+  mirror.pinchScale = mirror.scale;
+  mirror.pinchCenterX = (points[0].x + points[1].x) / 2;
+  mirror.pinchCenterY = (points[0].y + points[1].y) / 2;
+  mirror.pinchOffsetX = mirror.offsetX;
+  mirror.pinchOffsetY = mirror.offsetY;
+  mirror.pinchMoved = false;
+  mirror.pinchCursor = false;
+}
+
+function updatePinch() {
+  const points = Array.from(mirror.pointers.values());
+  if (points.length < 2) {
+    return;
+  }
+  const dist = Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) || 1;
+  const centerX = (points[0].x + points[1].x) / 2;
+  const centerY = (points[0].y + points[1].y) / 2;
+  let scale = mirror.pinchScale * (dist / mirror.pinchDist);
+  scale = Math.min(MAX_MIRROR_SCALE, Math.max(1, scale));
+
+  if (Math.abs(dist - mirror.pinchDist) > PINCH_THRESHOLD) {
+    mirror.pinchMoved = true;
+  }
+
+  if (!mirror.pinchMoved) {
+    // Two fingers without pinching: move the cursor to the middle (without pressing).
+    if (mirror.scale <= 1.02) {
+      mirror.pinchCursor = true;
+      const pos = normalizePoint(centerX, centerY);
+      moveCursorAt(pos.nx, pos.ny);
+    }
+    return;
+  }
+
+  // Zoom anchored to the point between the fingers and pan with the center.
+  const factor = scale / mirror.pinchScale;
+  mirror.scale = scale;
+  mirror.offsetX = centerX - (mirror.pinchCenterX - mirror.pinchOffsetX) * factor;
+  mirror.offsetY = centerY - (mirror.pinchCenterY - mirror.pinchOffsetY) * factor;
+  applyMirrorTransform();
+}
+
+function applyMirrorTransform() {
+  const layer = el.mirrorImages;
+  const width = layer.clientWidth || 1;
+  const height = layer.clientHeight || 1;
+  const s = mirror.scale;
+
+  // Do not show empty gaps when panning the zoomed view.
+  const minX = width * (1 - s);
+  const minY = height * (1 - s);
+  mirror.offsetX = Math.min(0, Math.max(minX, mirror.offsetX));
+  mirror.offsetY = Math.min(0, Math.max(minY, mirror.offsetY));
+
+  layer.style.transform = s <= 1.001
+    ? ''
+    : 'translate(' + mirror.offsetX.toFixed(1) + 'px, ' + mirror.offsetY.toFixed(1) + 'px) scale(' + s.toFixed(3) + ')';
+
+  el.mirrorFrame.classList.toggle('zoom', s > 1.01);
+  if (s > 1.01) {
+    el.mirrorZoom.hidden = false;
+    el.mirrorZoom.textContent = s.toFixed(1) + '×';
+  } else {
+    mirror.offsetX = 0;
+    mirror.offsetY = 0;
+    el.mirrorZoom.hidden = true;
+  }
+}
+
+/* ----- Mirror keyboard ----- */
+
+function toggleKeyboard() {
+  if (mirror.keyboardOpen) {
+    closeKeyboard();
+  } else {
+    openKeyboard();
+  }
+}
+
+function openKeyboard() {
+  if (!token) {
+    return;
+  }
+  mirror.keyboardOpen = true;
+  cancelMirrorGesture(); // avoids ghost clicks while typing
+  el.keyboardPanel.hidden = false;
+  el.keyboardToggle.setAttribute('aria-expanded', 'true');
+  mirror.previousText = el.keyboardInput.value;
+  setTimeout(() => el.keyboardInput.focus(), 60);
+}
+
+function closeKeyboard() {
+  if (!mirror.keyboardOpen) {
+    return;
+  }
+  mirror.keyboardOpen = false;
+  if (el.keyboardPanel) {
+    el.keyboardPanel.hidden = true;
+  }
+  el.keyboardToggle.setAttribute('aria-expanded', 'false');
+  el.keyboardInput.blur();
+}
+
+/* Every field change becomes type_text/backspace without sending the whole field. */
+function onKeyboardInput() {
+  if (!mirror.keyboardOpen || !token) {
+    return;
+  }
+  const next = el.keyboardInput.value;
+  const old = mirror.previousText;
+  if (next === old) {
+    return;
+  }
+  mirror.previousText = next;
+
+  // Common prefix and suffix: the rest was deleted and/or inserted.
+  let prefix = 0;
+  while (prefix < old.length && prefix < next.length && old[prefix] === next[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < old.length - prefix &&
+    suffix < next.length - prefix &&
+    old[old.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+
+  const deleted = old.length - prefix - suffix;
+  const inserted = next.slice(prefix, next.length - suffix);
+
+  for (let i = 0; i < deleted; i += 1) {
+    queueKey('backspace');
+  }
+  for (let start = 0; start < inserted.length; start += 500) {
+    queueText(inserted.slice(start, start + 500));
+  }
+}
+
+function onKeyboardKeydown(event) {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    queueKey('enter');
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeKeyboard();
+  }
+}
+
+function queueKey(key) {
+  if (!token) {
+    return;
+  }
+  keyboardChain = keyboardChain
+    .catch(() => {})
+    .then(() => sendKeyboardAction('key', { key: key }))
+    .catch(() => {});
+}
+
+function queueText(text) {
+  if (!token || !text) {
+    return;
+  }
+  keyboardChain = keyboardChain
+    .catch(() => {})
+    .then(() => sendKeyboardAction('type_text', { text: text }))
+    .catch(() => {});
+}
+
+async function sendKeyboardAction(action, params) {
+  if (!token) {
+    return;
+  }
+  try {
+    const response = await fetch('/api/action', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-Token': token },
+      body: JSON.stringify(Object.assign({ action: action }, params))
+    });
+    if (response.status === 401) {
+      sessionExpired();
+      return;
+    }
+    if (response.status === 429) {
+      toast('Too many requests. Wait a moment.', 'warning');
+      return;
+    }
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (error) {
+      data = null;
+    }
+    if (data && data.ok === false) {
+      toast(data.error || 'The PC could not type.', 'error');
+    }
+    if (connected !== true) {
+      markConnection(true);
+    }
+  } catch (error) {
+    warnPointer('Could not type on the PC. Check the connection.', 'error');
+  }
+}
+
+/* ---------- Tabs ---------- */
+
+function setTab(name) {
+  if (!name) {
+    return;
+  }
+  tab = name;
+  el.tabs.forEach((button) => {
+    const active = button.dataset.tab === name;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', active ? 'true' : 'false');
+    button.tabIndex = active ? 0 : -1;
+  });
+  el.views.forEach((view) => {
+    view.hidden = view.id !== 'view-' + name;
+  });
+  if (name !== 'screen') {
+    // Leaving Screen: no point in keeping the cursor moving or dragging.
+    cancelTouchGestures();
+    disableAirMode();
+  }
+  // The mirror loop only runs while its tab is visible.
+  if (name === 'mirror') {
+    startStream();
+  } else {
+    stopStream();
+    closeKeyboard();
+  }
+  window.scrollTo({ top: 0 });
+}
+
+function onTabKeydown(event) {
+  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+  if (keys.indexOf(event.key) === -1) {
+    return;
+  }
+  event.preventDefault();
+  const index = el.tabs.indexOf(event.currentTarget);
+  let target = index;
+  if (event.key === 'ArrowRight') {
+    target = (index + 1) % el.tabs.length;
+  } else if (event.key === 'ArrowLeft') {
+    target = (index - 1 + el.tabs.length) % el.tabs.length;
+  } else if (event.key === 'Home') {
+    target = 0;
+  } else if (event.key === 'End') {
+    target = el.tabs.length - 1;
+  }
+  const button = el.tabs[target];
+  setTab(button.dataset.tab);
+  button.focus();
+}
+
+/* ---------- Browser tab visibility ---------- */
+
+function onVisibilityChange() {
+  if (!token) {
+    return;
+  }
+  if (document.visibilityState === 'visible') {
+    refreshStatus(true);
+    if (tab === 'mirror') {
+      startStream();
+    }
+  } else {
+    // No browser tab in sight: no frames to request and no gestures to keep.
+    stopStream();
+    cancelTouchGestures();
+  }
+}
+
+/* ---------- QR card "Connect from your phone" ---------- */
+
+/* The card only makes sense on the PC itself: the phone is already inside. */
+function isLocalHost() {
+  const name = window.location.hostname;
+  return name === 'localhost' || name === '127.0.0.1' || name === '::1' || name === '[::1]';
+}
+
+/* QR link: LAN IP (from the status) and current port, with the token.
+   Returns "" if a usable LAN IP is not known yet (it is retried later). */
+function phoneLink() {
+  const network = status && status.network ? status.network : {};
+  const host = network.ip || (isLocalHost() ? '' : window.location.hostname);
+  if (!host) {
+    return '';
+  }
+  const port = window.location.port ? ':' + window.location.port : '';
+  const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+  return protocol + '//' + host + port + '/?t=' + encodeURIComponent(token);
+}
+
+function initQrCard() {
+  if (!isLocalHost()) {
+    el.qrCard.hidden = true;
+    el.tokenQrCard.hidden = true;
+    return;
+  }
+  if (el.qrCopy) {
+    el.qrCopy.addEventListener('click', () => copyQrLink(el.qrLink));
+  }
+  if (el.tokenQrCopy) {
+    el.tokenQrCopy.addEventListener('click', () => copyQrLink(el.tokenQrLink));
+  }
+  if (el.qrHide) {
+    el.qrHide.addEventListener('click', hideQrCard);
+  }
+  if (el.tokenQrHide) {
+    el.tokenQrHide.addEventListener('click', hideQrCard);
+  }
+}
+
+/* Hides the QR card until the page is reloaded. */
+function hideQrCard() {
+  qrHidden = true;
+  if (el.qrCard) {
+    el.qrCard.hidden = true;
+  }
+  if (el.tokenQrCard) {
+    el.tokenQrCard.hidden = true;
+  }
+}
+
+/* Requests the SVG from /api/qr and paints it with an object URL (it carries X-Token).
+   If the endpoint does not exist or fails, the card stays hidden. */
+async function loadQrCard() {
+  if (qrHidden) {
+    if (el.qrCard) {
+      el.qrCard.hidden = true;
+    }
+    if (el.tokenQrCard) {
+      el.tokenQrCard.hidden = true;
+    }
+    return;
+  }
+  if (!el.qrCard || !isLocalHost() || !token) {
+    if (el.qrCard) {
+      el.qrCard.hidden = true;
+    }
+    if (el.tokenQrCard) {
+      el.tokenQrCard.hidden = true;
+    }
+    return;
+  }
+
+  const link = phoneLink();
+  if (!link) {
+    return; // no LAN IP yet; the next status will retry
+  }
+  if (link === qrSignature) {
+    return; // already loaded with this link
+  }
+  // If the endpoint does not exist yet, do not retry on every status poll.
+  if (Date.now() - lastQrAttempt < 15000) {
+    return;
+  }
+  lastQrAttempt = Date.now();
+
+  try {
+    const response = await fetch('/api/qr', {
+      headers: { 'X-Token': token },
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      throw new Error('no QR');
+    }
+    const type = response.headers.get('Content-Type') || '';
+    if (type.indexOf('svg') === -1) {
+      throw new Error('unexpected format');
+    }
+    const svg = await response.blob();
+    const url = URL.createObjectURL(svg);
+    if (el.qrImage) {
+      el.qrImage.src = url;
+    }
+    if (el.tokenQrImage) {
+      el.tokenQrImage.src = url;
+    }
+    renderQrLink(el.qrLink, link);
+    renderQrLink(el.tokenQrLink, link);
+    el.qrCard.hidden = false;
+    if (el.tokenQrCard) {
+      el.tokenQrCard.hidden = false;
+    }
+    qrSignature = link;
+  } catch (error) {
+    qrSignature = '';
+    el.qrCard.hidden = true;
+    if (el.tokenQrCard) {
+      el.tokenQrCard.hidden = true;
+    }
+  }
+}
+
+/* The token is neither painted nor stored in the DOM: only a masked version is
+   shown and the full link is rebuilt when copying (the token already lives in
+   memory for the requests). */
+function renderQrLink(node, link) {
+  if (!node) {
+    return;
+  }
+  node.textContent = link.replace(/\?t=.*$/, '?t=••••');
+}
+
+async function copyQrLink(node) {
+  if (!node) {
+    return;
+  }
+  const link = phoneLink();
+  if (!link) {
+    toast('The PC address on the network is not known yet.', 'warning');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Link copied to the clipboard.', 'ok');
+  } catch (error) {
+    // No clipboard permission: offer the link so it can be copied by hand.
+    window.prompt('Copy this link on your phone:', link);
+  }
+}
+
+/* ---------- Floating notifications ---------- */
+
+function toast(text, type) {
+  el.toast.textContent = text;
+  el.toast.dataset.type = type || 'ok';
+  el.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.toast.hidden = true;
+  }, 3500);
+}
+
+/* Start when the DOM is ready. */
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
