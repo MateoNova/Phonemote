@@ -40,7 +40,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.12"
+VERSION = "1.13"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder

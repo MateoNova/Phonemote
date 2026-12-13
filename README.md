@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.12](https://img.shields.io/badge/API-v1.12-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.13](https://img.shields.io/badge/API-v1.13-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -16,7 +16,7 @@ the mouse with a laptop-style touchpad, click with emoji buttons and drag the sc
 continuous scrolling (like dragging the browser scrollbar), and **see the PC screen live**
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 Everything stays on your local network (or goes through a private tunnel). This documentation covers
-API version **1.12**.
+API version **1.13**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -167,12 +167,12 @@ prints `Phonemote vX.Y`) with the tag.
 Phonemote checks the public GitHub Releases page once at startup and tells you when a newer version
 exists. There is nothing to sign up for:
 
-- The console prints `Update available: vX.Y (you have v1.12) -> <release url>` when a newer release is
+- The console prints `Update available: vX.Y (you have v1.13) -> <release url>` when a newer release is
   found.
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.12).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.13).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 Under the hood the check is one unauthenticated HTTPS `GET` to
@@ -195,7 +195,7 @@ to disk. To turn it off, set `"check_updates": false` in `config.json`; to follo
 
 The `.exe` releases are not code-signed yet, so the first time Windows may show **Windows protected
 your PC** (SmartScreen): choose **More info > Run anyway**. That warning is expected until the project
-has a code-signing certificate. Only download builds from the official Releases page
+has a code-signing certificate (see [docs/SIGNING.md](docs/SIGNING.md) if you want to sign your own build). Only download builds from the official Releases page
 (`github.com/MateoNova/Phonemote/releases`); the full process, including what to do if a download
 fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
@@ -516,7 +516,7 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.12"}` to check the server is alive. |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.13"}` to check the server is alive. |
 | `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.12`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
@@ -609,10 +609,12 @@ phonemote/
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.12
+  CONTRACT.md          API contract v1.13
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md
+  docs/SIGNING.md
+  assets/              logo and icon sources
   screenshots/         UI screenshots
 ```
 
@@ -624,6 +626,7 @@ phonemote/
 | [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) | Reaching the PC from outside your home: Tailscale, Cloudflare Tunnel, ngrok, firewall and security. |
 | [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md) | What is and isn't possible for turning the PC on remotely, and the alternatives (smart plug, Wake-on-LAN). |
 | [`docs/UPDATING.md`](docs/UPDATING.md) | How the update check works, how to update each build, and what to do when a download fails. |
+| [`docs/SIGNING.md`](docs/SIGNING.md) | Code-signing options and how to sign builds locally or in CI. |
 
 ## Contributing
 

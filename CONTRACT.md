@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.12
+# Phonemote HTTP API — v1.13
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -32,7 +32,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.12"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.13"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -52,7 +52,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.12",
+  "ok": true, "version": "1.13",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -85,7 +85,7 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.12", "latest": "1.13.0",
+  "ok": true, "enabled": true, "current": "1.13", "latest": "1.13.0",
   "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.13.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "error": null

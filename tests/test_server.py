@@ -896,7 +896,7 @@ class TestUpdateChecker(unittest.TestCase):
 
 class TestUpdateApi(unittest.TestCase):
     def setUp(self) -> None:
-        self.release = FakeRelease("v1.13.0")
+        self.release = FakeRelease("v1.14.0")
         self.server = RunningServer(check_updates=True)
         self.server.srv.updates = updates.UpdateChecker(
             self.server.srv.updates.current, fetcher=fake_fetcher(self.release))
@@ -913,7 +913,7 @@ class TestUpdateApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
         self.assertTrue(data["available"])
-        self.assertEqual(data["latest"], "1.13.0")
+        self.assertEqual(data["latest"], "1.14.0")
         self.assertEqual(data["current"], server.VERSION)
         self.assertEqual(data["url"], "https://example.test/release")
 

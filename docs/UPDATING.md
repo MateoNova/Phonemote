@@ -17,7 +17,7 @@ build, and what to do when something goes wrong.
 4. The result reaches the web app through `GET /api/update` (token required). `/api/status` also
    carries an `update_available` boolean so the banner can appear without an extra request.
 5. If a newer release exists at startup, the console prints
-   `Update available: vX.Y (you have v1.12) -> <release url>`.
+   `Update available: vX.Y (you have v1.13) -> <release url>`.
 
 Nothing else leaves the PC. The request carries no token, no machine name, no user name and no usage
 data; GitHub only sees the request from your IP, exactly like opening a GitHub page in a browser.
@@ -28,9 +28,9 @@ Nothing is written to disk: the result lives in memory and disappears when the s
 - **Banner**: a slim **Update available: vX.Y** strip under the header on every tab, with a
   **Download** link and a × button. Dismissing it stores that version in `localStorage`
   (`mando_update_dismissed`); the same version will not appear again, but a newer one will.
-- **Settings > Updates**: `Phonemote v1.12 on YOUR-PC`, a **Check for updates** button with a
+- **Settings > Updates**: `Phonemote v1.13 on YOUR-PC`, a **Check for updates** button with a
   **Checking…** state, and the result:
-  - `You're up to date (v1.12).`
+  - `You're up to date (v1.13).`
   - `Update available: v1.13.0` with **Download** and "Download and replace your copy to update."
   - `Could not check for updates right now.` (the button becomes **Try again**)
   - `Update checks are turned off on the PC.` when `check_updates` is false
