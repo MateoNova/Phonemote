@@ -17,3 +17,8 @@ Thumbs.db
 
 # Temporary files
 *.tmp
+
+# Build outputs (PyInstaller + Inno Setup)
+dist/
+build/
+*.spec
