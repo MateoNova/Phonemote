@@ -115,7 +115,16 @@ const cursorView = {
   width: 1,
   height: 1,
   x: 0,
-  y: 0
+  y: 0,
+  monitors: []                // monitor rects, used to place the pointer absolutely
+};
+
+// Absolute placement from the interactive cursor map (tap or drag).
+const cursorMapState = {
+  dragging: false,
+  pending: null,              // {monitor, nx, ny} waiting for the next frame
+  frame: 0,                   // pending requestAnimationFrame
+  inFlight: 0                 // unresolved move_mouse_at requests
 };
 
 // Mirror state (live screen).
@@ -391,6 +400,7 @@ function init() {
 
   // Touchpad, air mode, QR card and preferences.
   initTrackpad();
+  initCursorMap();
   initRemoteHelp();
   initAirMode();
   initQrCard();
@@ -1407,6 +1417,13 @@ function setCursorFromStatus(data) {
   cursorView.height = Math.max(1, y1 - y0);
   cursorView.x = Number(cursor.x);
   cursorView.y = Number(cursor.y);
+  cursorView.monitors = rects.map((monitor) => ({
+    index: Number(monitor.index),
+    x: Number(monitor.x),
+    y: Number(monitor.y),
+    width: Number(monitor.width),
+    height: Number(monitor.height)
+  }));
   updateCursorMap();
 }
 
@@ -1441,6 +1458,149 @@ function clampPercent(value) {
     return 50;
   }
   return Math.max(0, Math.min(100, value));
+}
+
+/* ---------- Interactive cursor map: place the pointer anywhere ---------- */
+
+function initCursorMap() {
+  if (!el.cursorMap) {
+    return;
+  }
+  el.cursorMap.addEventListener('pointerdown', onCursorMapDown);
+  el.cursorMap.addEventListener('pointermove', onCursorMapDrag);
+  el.cursorMap.addEventListener('pointerup', onCursorMapUp);
+  el.cursorMap.addEventListener('pointercancel', onCursorMapUp);
+}
+
+/* The map cannot be used until the server tells where the monitors are. */
+function cursorMapIgnored() {
+  return !token || mirror.keyboardOpen || !cursorView.valid || !cursorView.monitors.length;
+}
+
+function onCursorMapDown(event) {
+  if (cursorMapIgnored()) {
+    return;
+  }
+  event.preventDefault();
+  cursorMapState.dragging = true;
+  try {
+    el.cursorMap.setPointerCapture(event.pointerId);
+  } catch (error) {
+    // Pointer capture unavailable: the move/up events still arrive.
+  }
+  placeCursorFromPointer(event);
+}
+
+function onCursorMapDrag(event) {
+  if (!cursorMapState.dragging) {
+    return;
+  }
+  event.preventDefault();
+  if (cursorMapIgnored()) {
+    stopCursorMapDrag(event);
+    return;
+  }
+  placeCursorFromPointer(event);
+}
+
+function onCursorMapUp(event) {
+  if (!cursorMapState.dragging) {
+    return;
+  }
+  stopCursorMapDrag(event);
+}
+
+function stopCursorMapDrag(event) {
+  cursorMapState.dragging = false;
+  try {
+    el.cursorMap.releasePointerCapture(event.pointerId);
+  } catch (error) {
+    // The capture was already released.
+  }
+}
+
+/* Converts a touch on the map into a desk position and an absolute command. */
+function placeCursorFromPointer(event) {
+  const rect = el.cursorMap.getBoundingClientRect();
+  if (!rect.width || !rect.height) {
+    return;
+  }
+  const px = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+  const py = Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height));
+  const deskX = cursorView.x0 + px * cursorView.width;
+  const deskY = cursorView.y0 + py * cursorView.height;
+  const target = monitorAt(deskX, deskY);
+  if (!target) {
+    return;
+  }
+  const nx = Math.min(1, Math.max(0, (deskX - target.x) / target.width));
+  const ny = Math.min(1, Math.max(0, (deskY - target.y) / target.height));
+  // Optimistic dot: it follows the finger before the next status poll.
+  cursorView.x = deskX;
+  cursorView.y = deskY;
+  updateCursorMap();
+  queueCursorMapAction(target.index, nx, ny);
+}
+
+/* Monitor under a desk point; the nearest one if the point falls in a gap. */
+function monitorAt(x, y) {
+  const monitors = cursorView.monitors;
+  for (let i = 0; i < monitors.length; i += 1) {
+    const monitor = monitors[i];
+    if (x >= monitor.x && x < monitor.x + monitor.width &&
+        y >= monitor.y && y < monitor.y + monitor.height) {
+      return monitor;
+    }
+  }
+  let best = null;
+  let bestDistance = Infinity;
+  monitors.forEach((monitor) => {
+    const cx = monitor.x + monitor.width / 2;
+    const cy = monitor.y + monitor.height / 2;
+    const distance = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = monitor;
+    }
+  });
+  return best;
+}
+
+/* At most one absolute request per frame, never more than 3 in flight; only
+   the last position matters, so intermediate frames are dropped. */
+function queueCursorMapAction(monitor, nx, ny) {
+  cursorMapState.pending = { monitor: monitor, nx: nx, ny: ny };
+  if (!cursorMapState.frame) {
+    cursorMapState.frame = window.requestAnimationFrame(sendCursorMapFrame);
+  }
+}
+
+function sendCursorMapFrame() {
+  cursorMapState.frame = 0;
+  if (!cursorMapState.pending) {
+    return;
+  }
+  if (!token) {
+    cursorMapState.pending = null;
+    return;
+  }
+  if (cursorMapState.inFlight >= MAX_POINTER_IN_FLIGHT) {
+    cursorMapState.frame = window.requestAnimationFrame(sendCursorMapFrame);
+    return;
+  }
+  const next = cursorMapState.pending;
+  cursorMapState.pending = null;
+  cursorMapState.inFlight += 1;
+  sendRawAction({
+    action: 'move_mouse_at',
+    monitor: next.monitor,
+    nx: next.nx,
+    ny: next.ny
+  })
+    .catch(() => {})
+    .finally(() => {
+      cursorMapState.inFlight = Math.max(0, cursorMapState.inFlight - 1);
+    });
 }
 
 /* Sends the pending movement right now (used before a click). */
@@ -2495,7 +2655,7 @@ function loadSettings() {
     if (!parsed || typeof parsed !== 'object') {
       return result;
     }
-    result.trackpadSpeed = clampSetting(parsed.trackpadSpeed, 0.5, 4, SETTINGS_DEFAULTS.trackpadSpeed, 0.1);
+    result.trackpadSpeed = clampSetting(parsed.trackpadSpeed, 0.5, 8, SETTINGS_DEFAULTS.trackpadSpeed, 0.1);
     result.fineFactor = clampSetting(parsed.fineFactor, 0.1, 1, SETTINGS_DEFAULTS.fineFactor, 0.05);
     result.mirrorQuality = pickSetting(parsed.mirrorQuality, [50, 70, 85], SETTINGS_DEFAULTS.mirrorQuality);
     result.mirrorWidth = pickSetting(parsed.mirrorWidth, [720, 1280, 1920], SETTINGS_DEFAULTS.mirrorWidth);

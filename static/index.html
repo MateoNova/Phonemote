@@ -282,57 +282,77 @@
                     title="Slow the pointer for precise placement">🎯 Precision</button>
             <span id="trackpad-hint" class="trackpad-hint" aria-hidden="true">Drag to move · tap to click · two fingers to scroll</span>
           </div>
-          <!-- Thin cursor map fed by /api/status "cursor"; hidden if the server does not report it. -->
-          <div id="cursor-map" class="cursor-map" aria-hidden="true" hidden>
+          <!-- Cursor map fed by /api/status "cursor"; hidden if the server does
+               not report it. Tap or drag it to place the pointer anywhere. -->
+          <div id="cursor-map" class="cursor-map" role="application"
+               aria-label="Cursor map: tap or drag to move the pointer there" hidden>
+            <span class="cursor-map-hint" aria-hidden="true">Tap to place</span>
             <span id="cursor-dot" class="cursor-dot"></span>
           </div>
 
-          <!-- Left thumb: mouse buttons. Emoji only, labelled for screen readers. -->
-          <div class="remote-cluster remote-cluster--mouse" role="group" aria-label="Mouse buttons">
-            <button class="remote-key" type="button" data-action="click" data-button="left"
+          <!-- TV-remote deck: mouse row, scroll rocker, media and volume rows. -->
+          <div class="remote-row remote-row--mouse" role="group" aria-label="Mouse buttons">
+            <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="left"
                     aria-label="Left click" title="Left click">
               <span class="remote-key-emoji" aria-hidden="true">👆</span>
+              <span class="remote-key-label" aria-hidden="true">Left</span>
             </button>
-            <button class="remote-key" type="button" data-action="click" data-button="right"
-                    aria-label="Right click" title="Right click">
+            <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="middle"
+                    aria-label="Middle click" title="Middle click">
               <span class="remote-key-emoji" aria-hidden="true">🖱️</span>
+              <span class="remote-key-label" aria-hidden="true">Middle</span>
             </button>
-            <button class="remote-key" type="button" data-action="double_click"
-                    aria-label="Double click" title="Double click">
+            <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="right"
+                    aria-label="Right click" title="Right click">
               <span class="remote-key-emoji" aria-hidden="true">👆👆</span>
+              <span class="remote-key-label" aria-hidden="true">Right</span>
             </button>
           </div>
 
-          <!-- Right thumb: playback and volume. -->
-          <div class="remote-cluster remote-cluster--media" role="group" aria-label="Media and volume buttons">
-            <div class="remote-key-row" role="group" aria-label="Playback">
-              <button class="remote-key" type="button" data-action="media" data-key="previous"
-                      aria-label="Previous track" title="Previous track">
-                <span class="remote-key-emoji" aria-hidden="true">⏮</span>
-              </button>
-              <button class="remote-key remote-key--featured" type="button" data-action="media" data-key="play_pause"
-                      aria-label="Play or pause" title="Play or pause">
-                <span class="remote-key-emoji" aria-hidden="true">⏯</span>
-              </button>
-              <button class="remote-key" type="button" data-action="media" data-key="next"
-                      aria-label="Next track" title="Next track">
-                <span class="remote-key-emoji" aria-hidden="true">⏭</span>
-              </button>
-            </div>
-            <div class="remote-key-row" role="group" aria-label="Volume">
-              <button class="remote-key" type="button" data-action="media" data-key="volume_down"
-                      aria-label="Volume down" title="Volume down">
-                <span class="remote-key-emoji" aria-hidden="true">🔉</span>
-              </button>
-              <button class="remote-key" type="button" data-action="media" data-key="volume_up"
-                      aria-label="Volume up" title="Volume up">
-                <span class="remote-key-emoji" aria-hidden="true">🔊</span>
-              </button>
-              <button class="remote-key" type="button" data-action="media" data-key="mute"
-                      aria-label="Mute" title="Mute">
-                <span class="remote-key-emoji" aria-hidden="true">🔇</span>
-              </button>
-            </div>
+          <!-- Channel-style vertical rocker: scroll the window up and down. -->
+          <div class="scroll-rocker" role="group" aria-label="Scroll">
+            <button id="scroll-up" class="remote-key remote-key--rocker" type="button"
+                    data-action="scroll" data-dy="120" aria-label="Scroll up" title="Scroll up">
+              <span class="remote-key-emoji" aria-hidden="true">▲</span>
+              <span class="remote-key-label" aria-hidden="true">Scroll up</span>
+            </button>
+            <button id="scroll-down" class="remote-key remote-key--rocker" type="button"
+                    data-action="scroll" data-dy="-120" aria-label="Scroll down" title="Scroll down">
+              <span class="remote-key-emoji" aria-hidden="true">▼</span>
+              <span class="remote-key-label" aria-hidden="true">Scroll down</span>
+            </button>
+          </div>
+
+          <!-- Playback row. -->
+          <div class="remote-row remote-row--media" role="group" aria-label="Playback">
+            <button class="remote-key" type="button" data-action="media" data-key="previous"
+                    aria-label="Previous track" title="Previous track">
+              <span class="remote-key-emoji" aria-hidden="true">⏮</span>
+            </button>
+            <button class="remote-key remote-key--featured" type="button" data-action="media" data-key="play_pause"
+                    aria-label="Play or pause" title="Play or pause">
+              <span class="remote-key-emoji" aria-hidden="true">⏯</span>
+            </button>
+            <button class="remote-key" type="button" data-action="media" data-key="next"
+                    aria-label="Next track" title="Next track">
+              <span class="remote-key-emoji" aria-hidden="true">⏭</span>
+            </button>
+          </div>
+
+          <!-- Volume row. -->
+          <div class="remote-row remote-row--volume" role="group" aria-label="Volume">
+            <button class="remote-key" type="button" data-action="media" data-key="volume_up"
+                    aria-label="Volume up" title="Volume up">
+              <span class="remote-key-emoji" aria-hidden="true">🔊</span>
+            </button>
+            <button class="remote-key" type="button" data-action="media" data-key="volume_down"
+                    aria-label="Volume down" title="Volume down">
+              <span class="remote-key-emoji" aria-hidden="true">🔉</span>
+            </button>
+            <button class="remote-key" type="button" data-action="media" data-key="mute"
+                    aria-label="Mute" title="Mute">
+              <span class="remote-key-emoji" aria-hidden="true">🔇</span>
+            </button>
           </div>
           <p class="note remote-note">The buttons control the PC's active window.</p>
 
@@ -374,8 +394,9 @@
             <div class="remote-help">
               <ul>
                 <li><strong>The touchpad:</strong> drag a finger to move the cursor. Tap to click, press and hold to drag, and use two fingers to scroll.</li>
-                <li><strong>Left click and Right click:</strong> click at the cursor's position.</li>
-                <li><strong>Double click:</strong> open files or folders with two quick clicks.</li>
+                <li><strong>Cursor map:</strong> tap or drag on the map to place the pointer anywhere on the PC screen.</li>
+                <li><strong>Left, Middle and Right click:</strong> click at the cursor's position; Middle click also pastes the selection.</li>
+                <li><strong>Scroll rocker:</strong> scroll the active window up and down.</li>
                 <li><strong>Media and volume:</strong> control what the PC is playing and its sound.</li>
                 <li><strong>Keyboard:</strong> the keyboard button opens a panel to type on the PC.</li>
               </ul>
@@ -462,8 +483,8 @@
               <output id="settings-speed-value" class="setting-value" for="settings-speed">2.0×</output>
             </div>
             <input id="settings-speed" class="setting-range" type="range"
-                   min="0.5" max="4" step="0.1" value="2">
-            <p class="setting-help">How far the cursor moves for each pixel of finger movement.</p>
+                   min="0.5" max="8" step="0.1" value="2">
+            <p class="setting-help">How far the cursor moves for each pixel of finger movement. Higher values cover the whole screen with a shorter drag.</p>
           </div>
 
           <div class="setting">
@@ -476,7 +497,7 @@
             <p class="setting-help">Speed used while the Precision toggle is on.</p>
           </div>
 
-          <p class="note">Drag on the pad to move the cursor. Tap to click, press and hold to drag, two fingers to scroll.</p>
+          <p class="note">Drag on the pad to move the cursor. Tap to click, press and hold to drag, two fingers to scroll. The cursor map places the pointer directly anywhere on the screen.</p>
         </div>
 
         <h2 class="section-title">Mirror</h2>
