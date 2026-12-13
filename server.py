@@ -1,0 +1,1463 @@
+#!/usr/bin/env python3
+"""Mando: Windows PC remote-control server, designed to be used from a phone.
+
+Run:    py -3.12 server.py
+Open:   http://PC_IP:8765/?t=TOKEN   (the token lives in config.json)
+
+Standard library only. Contract in CONTRACT.md.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import collections
+import ctypes
+import hmac
+import io
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import zlib
+from ctypes import wintypes
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import qr
+
+# Pillow is OPTIONAL: when installed, the screen stream uses JPEG (much faster
+# and lighter). Otherwise the stream uses the built-in PNG encoder and is slower.
+try:
+    from PIL import Image as _PIL_IMAGE
+except ImportError:  # without Pillow everything still works, just slower
+    _PIL_IMAGE = None
+
+VERSION = "1.3"
+IS_WINDOWS = os.name == "nt"
+ROOT = Path(__file__).resolve().parent
+STATIC_DIR = ROOT / "static"
+LOG_PATH = ROOT / "mando.log"
+CONFIG_PATH = Path(os.environ.get("MANDO_CONFIG") or (ROOT / "config.json"))
+
+# Process creation flag so no console windows pop up when launching
+# shutdown.exe, netsh.exe, powershell.exe... from a console-less server.
+NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
+
+STATIC_EXTENSIONS = {".html", ".js", ".css", ".svg", ".png", ".ico", ".webmanifest", ".json"}
+
+MIME_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".ico": "image/x-icon",
+    ".webmanifest": "application/manifest+json",
+    ".json": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".woff2": "font/woff2",
+}
+
+MEDIA_KEYS = {
+    "play_pause": 0xB3,
+    "next": 0xB0,
+    "previous": 0xB1,
+    "volume_up": 0xAF,
+    "volume_down": 0xAE,
+    "mute": 0xAD,
+}
+
+MOUSE_BUTTONS = {
+    "left": (0x0002, 0x0004),    # MOUSEEVENTF_LEFTDOWN / LEFTUP
+    "right": (0x0008, 0x0010),   # MOUSEEVENTF_RIGHTDOWN / RIGHTUP
+}
+
+# Special keys of the mirror keyboard: name -> virtual-key code (VK).
+SPECIAL_KEYS = {
+    "enter": 0x0D, "tab": 0x09, "escape": 0x1B, "backspace": 0x08,
+    "delete": 0x2E, "left": 0x25, "up": 0x26, "right": 0x27,
+    "down": 0x28, "home": 0x24, "end": 0x23, "page_up": 0x21,
+    "page_down": 0x22,
+}
+for _n in range(1, 13):
+    SPECIAL_KEYS[f"f{_n}"] = 0x70 + _n - 1
+
+AVAILABLE_ACTIONS = [
+    "shutdown", "restart", "sleep", "cancel_shutdown", "lock",
+    "sign_out", "media", "open_url", "open_app", "screenshot",
+    "move_mouse", "scroll", "click", "mouse_down", "mouse_up",
+    "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
+    "key", "type_text",
+]
+
+# Pointer actions: the touch pad and the mirror send many per second, so they
+# get their own (much higher) limit and never block normal use.
+POINTER_ACTIONS = frozenset({
+    "move_mouse", "scroll", "click", "mouse_down", "mouse_up",
+    "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
+})
+
+DEFAULT_APPS = [
+    ("chrome", "Chrome", [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    ]),
+    ("edge", "Edge", [
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    ]),
+    ("firefox", "Firefox", [r"C:\Program Files\Mozilla Firefox\firefox.exe"]),
+    ("spotify", "Spotify", [os.path.expandvars(r"%APPDATA%\Spotify\Spotify.exe")]),
+    ("vscode", "VS Code", [os.path.expandvars(r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe")]),
+    ("explorer", "File Explorer", ["explorer.exe"]),
+    ("notepad", "Notepad", ["notepad.exe"]),
+    ("calculator", "Calculator", ["calc.exe"]),
+]
+
+
+# ---------------------------------------------------------------------------
+# Miscellaneous helpers
+# ---------------------------------------------------------------------------
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def is_dry_run() -> bool:
+    return os.environ.get("MANDO_DRY_RUN", "").strip() in ("1", "true", "yes")
+
+
+def local_ip() -> str:
+    """IP of the interface we would use to reach the internet (sends no packets)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0.4)
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        try:
+            return socket.gethostbyname(socket.gethostname())
+        except OSError:
+            return "127.0.0.1"
+
+
+def access_url(cfg: dict, port: int) -> str:
+    """Link the phone should open: public_url when configured, otherwise the local IP."""
+    public = str(cfg.get("public_url") or "").strip()
+    if public:
+        return public
+    return f"http://{local_ip()}:{port}/?t={cfg.get('token', '')}"
+
+
+def run_command(args: list[str], timeout: float = 30.0) -> subprocess.CompletedProcess:
+    """Run without a shell, without a window, with a timeout."""
+    return subprocess.run(
+        args,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        creationflags=NO_WINDOW,
+        encoding="utf-8",
+        errors="replace",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+
+def default_apps() -> list[dict]:
+    apps = []
+    for ident, name, paths in DEFAULT_APPS:
+        for path in paths:
+            if os.path.isabs(path):
+                if os.path.isfile(path):
+                    apps.append({"id": ident, "name": name, "path": path})
+                    break
+            elif shutil.which(path):
+                apps.append({"id": ident, "name": name, "path": path})
+                break
+    return apps
+
+
+def default_config() -> dict:
+    return {
+        "host": "0.0.0.0",
+        "port": 8765,
+        "token": secrets.token_urlsafe(24),
+        "safe_mode": False,
+        "shutdown_seconds": 20,
+        "requests_per_minute": 600,
+        "apps": default_apps(),
+        "allowed_domains": [],
+        "public_url": "",
+        "stream_width": 1280,
+        "stream_quality": 70,
+        "stream_requests_per_minute": 3600,
+    }
+
+
+def load_config(path: Path = CONFIG_PATH) -> dict:
+    """Load config.json; create it with a fresh token when it does not exist."""
+    cfg = default_config()
+    if path.is_file():
+        try:
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(saved, dict):
+                cfg.update(saved)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[warn] could not read {path}: {exc}; using defaults")
+    else:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            print(f"[info] created {path} with a new token")
+        except OSError as exc:
+            print(f"[warn] could not create {path}: {exc}")
+
+    # Environment variables override the file (handy for tests).
+    if os.environ.get("MANDO_TOKEN"):
+        cfg["token"] = os.environ["MANDO_TOKEN"]
+    if os.environ.get("MANDO_PORT"):
+        cfg["port"] = int(os.environ["MANDO_PORT"])
+    if os.environ.get("MANDO_HOST"):
+        cfg["host"] = os.environ["MANDO_HOST"]
+    if os.environ.get("MANDO_PUBLIC_URL"):
+        cfg["public_url"] = os.environ["MANDO_PUBLIC_URL"]
+
+    cfg.setdefault("apps", [])
+    cfg.setdefault("allowed_domains", [])
+    cfg.setdefault("public_url", "")
+    cfg.setdefault("shutdown_seconds", 20)
+    cfg.setdefault("requests_per_minute", 600)
+    cfg.setdefault("stream_width", 1280)
+    cfg.setdefault("stream_quality", 70)
+    cfg.setdefault("stream_requests_per_minute", 3600)
+    cfg["safe_mode"] = bool(cfg.get("safe_mode", False))
+    return cfg
+
+
+# ---------------------------------------------------------------------------
+# Audit log
+# ---------------------------------------------------------------------------
+
+class AuditLog:
+    """Action log in mando.log, with simple rotation at 1 MB."""
+
+    def __init__(self, path: Path = LOG_PATH) -> None:
+        self.path = path
+        self._lock = threading.Lock()
+
+    def record(self, ip: str, action: str, ok: bool, detail: str = "") -> None:
+        line = "{}\t{}\t{}\t{}\t{}\n".format(
+            now_iso(), ip, action, "OK" if ok else "ERROR", detail.replace("\n", " ")[:300]
+        )
+        try:
+            with self._lock:
+                if self.path.is_file() and self.path.stat().st_size > 1_000_000:
+                    backup = self.path.with_suffix(".log.1")
+                    try:
+                        if backup.exists():
+                            backup.unlink()
+                        self.path.rename(backup)
+                    except OSError:
+                        self.path.write_text("", encoding="utf-8")
+                with self.path.open("a", encoding="utf-8") as f:
+                    f.write(line)
+        except OSError:
+            pass
+
+
+AUDIT = AuditLog()
+
+
+# ---------------------------------------------------------------------------
+# System status (no external dependencies)
+# ---------------------------------------------------------------------------
+
+class SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_byte),
+        ("BatteryFlag", ctypes.c_byte),
+        ("BatteryLifePercent", ctypes.c_byte),
+        ("SystemStatusFlag", ctypes.c_byte),
+        ("BatteryLifeTime", ctypes.c_ulong),
+        ("BatteryFullLifeTime", ctypes.c_ulong),
+    ]
+
+
+def power_info() -> dict:
+    if not IS_WINDOWS:
+        return {"ac_connected": None, "battery_pct": None, "charging": None}
+    try:
+        status = SYSTEM_POWER_STATUS()
+        if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+            raise OSError("GetSystemPowerStatus")
+        ac = {0: False, 1: True}.get(status.ACLineStatus)
+        pct = None if status.BatteryLifePercent == 255 else int(status.BatteryLifePercent)
+        flag = int(status.BatteryFlag) & 0xFF
+        if flag == 128:  # no battery
+            pct = None
+        charging = bool(flag & 8) if flag != 128 else None
+        return {"ac_connected": ac, "battery_pct": pct, "charging": charging}
+    except OSError:
+        return {"ac_connected": None, "battery_pct": None, "charging": None}
+
+
+def uptime_seconds() -> int | None:
+    if not IS_WINDOWS:
+        return None
+    try:
+        ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+        return int(ctypes.windll.kernel32.GetTickCount64() // 1000)
+    except (AttributeError, OSError):
+        return None
+
+
+_SSID_CACHE: dict = {"t": 0.0, "value": None}
+_ONLINE_CACHE: dict = {"t": 0.0, "value": True}
+
+
+def wifi_ssid() -> str | None:
+    """Current SSID, cached for 30 s (netsh takes ~200 ms)."""
+    if _SSID_CACHE["value"] is not None and time.time() - _SSID_CACHE["t"] < 30:
+        return _SSID_CACHE["value"]
+    value = None
+    if IS_WINDOWS:
+        try:
+            output = run_command(["netsh", "wlan", "show", "interfaces"], timeout=5).stdout or ""
+            for line in output.splitlines():
+                clean = line.strip()
+                if clean.lower().startswith("ssid") and "bssid" not in clean.lower():
+                    value = clean.split(":", 1)[1].strip() or None
+                    break
+        except (OSError, subprocess.SubprocessError):
+            value = None
+    _SSID_CACHE.update(t=time.time(), value=value)
+    return value
+
+
+def has_internet() -> bool:
+    if time.time() - _ONLINE_CACHE["t"] < 15:
+        return _ONLINE_CACHE["value"]
+    alive = False
+    try:
+        with socket.create_connection(("1.1.1.1", 53), timeout=1.0):
+            alive = True
+    except OSError:
+        alive = False
+    _ONLINE_CACHE.update(t=time.time(), value=alive)
+    return alive
+
+
+def _enumerate_windows() -> list[str]:
+    if not IS_WINDOWS:
+        return []
+    user32 = ctypes.windll.user32
+    titles: list[str] = []
+
+    CALLBACK = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    # System or background windows that add nothing for the user.
+    NOISE = {
+        "Program Manager", "Windows Input Experience", "Default IME",
+        "MSCTFIME UI", "NVIDIA GeForce Overlay", "TaskBarHero", "OmApSvcBroker",
+        "System Configuration",
+    }
+
+    def cb(hwnd, _lparam):
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+            if title and title not in NOISE and title not in titles and len(titles) < 12:
+                titles.append(title[:90])
+        except OSError:
+            pass
+        return True
+
+    try:
+        user32.EnumWindows(CALLBACK(cb), 0)
+    except OSError:
+        return []
+    return titles
+
+
+def full_status(cfg: dict, power_state: "PowerState") -> dict:
+    data = {
+        "ok": True,
+        "version": VERSION,
+        "machine": socket.gethostname(),
+        "user": os.environ.get("USERNAME") or (os.getlogin() if hasattr(os, "getlogin") else ""),
+        "time": now_iso(),
+        "uptime_s": uptime_seconds(),
+        "power": power_info(),
+        "network": {"ip": local_ip(), "ssid": wifi_ssid(), "online": has_internet()},
+        "windows": _enumerate_windows(),
+        "monitors": monitor_regions(),
+        "security": {
+            "safe_mode": bool(cfg.get("safe_mode")),
+            "shutdown_pending": power_state.pending is not None,
+            "seconds_left": power_state.seconds_left(),
+        },
+        "actions": list(AVAILABLE_ACTIONS),
+        "apps": [{"id": a.get("id"), "name": a.get("name")} for a in cfg.get("apps", [])],
+    }
+    if cfg.get("safe_mode"):
+        data["actions"] = [
+            a for a in AVAILABLE_ACTIONS
+            if a not in ("shutdown", "restart", "sleep", "sign_out", "lock")
+        ]
+    return data
+
+
+class PowerState:
+    """Remembers whether a shutdown/restart is scheduled and when it expires."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.pending: str | None = None
+        self._deadline: float = 0.0
+
+    def schedule(self, kind: str, seconds: int) -> None:
+        with self._lock:
+            self.pending = kind
+            self._deadline = time.time() + seconds
+
+    def cancel(self) -> bool:
+        with self._lock:
+            existed = self.pending is not None
+            self.pending = None
+            self._deadline = 0.0
+            return existed
+
+    def seconds_left(self) -> int | None:
+        with self._lock:
+            if self.pending is None:
+                return None
+            return max(0, int(round(self._deadline - time.time())))
+
+    def clear_if_expired(self) -> None:
+        with self._lock:
+            if self.pending is not None and time.time() > self._deadline + 5:
+                self.pending = None
+
+
+# ---------------------------------------------------------------------------
+# Keyboard and mouse input (ctypes, no admin)
+# ---------------------------------------------------------------------------
+
+if IS_WINDOWS:
+    ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [
+            ("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [
+            ("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+    class _INPUT_UNION(ctypes.Union):
+        _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
+
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+    _user32.SendInput.restype = wintypes.UINT
+
+    def _press_vk(vk: int) -> None:
+        down = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, 0, 0, 0)))
+        up = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, 0x0002, 0, 0)))
+        _user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT))
+        _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
+
+    def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
+        _user32.mouse_event(flags, dx, dy, data, 0)
+
+    def _wheel(notches: int) -> None:
+        """Vertical wheel without mouse_event: MOUSEEVENTF_WHEEL with signed data."""
+        movement = INPUT(type=0, union=_INPUT_UNION(
+            mi=MOUSEINPUT(0, 0, (notches * 120) & 0xFFFFFFFF, 0x0800, 0, 0)))
+        _user32.SendInput(1, ctypes.byref(movement), ctypes.sizeof(INPUT))
+
+    def _move_cursor_abs(x: int, y: int) -> None:
+        if not _user32.SetCursorPos(int(x), int(y)):
+            raise OSError("could not move the cursor")
+
+    def _move_cursor_relative(dx: int, dy: int) -> None:
+        point = wintypes.POINT()
+        if not _user32.GetCursorPos(ctypes.byref(point)):
+            raise OSError("could not read the cursor position")
+        _move_cursor_abs(point.x + dx, point.y + dy)
+
+    def _type_text(text: str) -> None:
+        for character in text:
+            code = ord(character)
+            if code > 0xFFFF:
+                continue  # emoji outside the BMP: SendInput unicode does not cover them
+            down = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(0, code, 0x0004, 0, 0)))
+            up = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(0, code, 0x0004 | 0x0002, 0, 0)))
+            _user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT))
+            _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
+else:  # pragma: no cover - the project is Windows-only
+    def _press_vk(vk: int) -> None:
+        raise OSError("Windows only")
+
+    def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
+        raise OSError("Windows only")
+
+    def _wheel(notches: int) -> None:
+        raise OSError("Windows only")
+
+    def _move_cursor_abs(x: int, y: int) -> None:
+        raise OSError("Windows only")
+
+    def _move_cursor_relative(dx: int, dy: int) -> None:
+        raise OSError("Windows only")
+
+    def _type_text(text: str) -> None:
+        raise OSError("Windows only")
+
+
+# ---------------------------------------------------------------------------
+# Monitors (for per-monitor capture)
+# ---------------------------------------------------------------------------
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", wintypes.LONG), ("top", wintypes.LONG),
+        ("right", wintypes.LONG), ("bottom", wintypes.LONG),
+    ]
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD), ("rcMonitor", RECT),
+        ("rcWork", RECT), ("dwFlags", wintypes.DWORD),
+    ]
+
+
+_MONITORINFOF_PRIMARY = 0x00000001
+_MONITOR_CACHE: dict = {"t": 0.0, "list": []}
+_DPI_READY = False
+
+
+def _set_dpi_aware() -> None:
+    """Declare the process DPI-aware so we capture real pixels, not scaled ones."""
+    global _DPI_READY
+    if not IS_WINDOWS or _DPI_READY:
+        return
+    _DPI_READY = True
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PER_MONITOR_AWARE
+    except (AttributeError, OSError):
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except (AttributeError, OSError):
+            pass
+
+
+def monitor_regions() -> list[dict]:
+    """Monitors ordered by position, with index 1..n. Cached for 5 s."""
+    if not IS_WINDOWS:
+        return []
+    now = time.time()
+    if _MONITOR_CACHE["list"] and now - _MONITOR_CACHE["t"] < 5.0:
+        return list(_MONITOR_CACHE["list"])
+
+    _set_dpi_aware()
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    user32.GetMonitorInfoW.restype = wintypes.BOOL
+    CALLBACK = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(RECT), wintypes.LPARAM)
+
+    seen: list[dict] = []
+
+    def cb(hmon, _hdc, _lprc, _lparam):
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            r = info.rcMonitor
+            seen.append({
+                "x": int(r.left), "y": int(r.top),
+                "width": int(r.right - r.left), "height": int(r.bottom - r.top),
+                "primary": bool(info.dwFlags & _MONITORINFOF_PRIMARY),
+            })
+        return True
+
+    try:
+        user32.EnumDisplayMonitors(None, None, CALLBACK(cb), 0)
+    except (AttributeError, OSError):
+        return []
+
+    seen.sort(key=lambda m: (m["x"], m["y"]))
+    output = [
+        {"index": i + 1, "primary": m["primary"],
+         "x": m["x"], "y": m["y"], "width": m["width"], "height": m["height"]}
+        for i, m in enumerate(seen)
+    ]
+    _MONITOR_CACHE.update(t=now, list=output)
+    return list(output)
+
+
+def _monitor_region(monitor: int) -> tuple[int, int, int, int]:
+    monitors = monitor_regions()
+    if not (1 <= monitor <= len(monitors)):
+        raise ActionError(f"monitor does not exist (there are {len(monitors)})")
+    m = monitors[monitor - 1]
+    return m["x"], m["y"], m["width"], m["height"]
+
+
+# ---------------------------------------------------------------------------
+# Screen capture: native GDI (fast) with a PowerShell fallback
+# ---------------------------------------------------------------------------
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
+        ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD), ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", wintypes.LONG), ("biYPelsPerMeter", wintypes.LONG),
+        ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    import struct
+
+    return (struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+
+
+def _png_from_bgra(data: bytes, width: int, height: int) -> bytes:
+    """Turn a BGRA buffer (stride = width*4) into an RGBA PNG with no dependencies."""
+    import struct
+
+    # GDI DIBs are BGRA but PNG expects RGBA, so R and B must be swapped.
+    pixels = bytearray(data)
+    pixels[0::4] = data[2::4]
+    pixels[2::4] = data[0::4]
+    # The alpha channel of a DIB is usually 0: force it opaque before packing.
+    pixels[3::4] = b"\xff" * (width * height)
+
+    raw = bytearray()
+    stride = width * 4
+    for row in range(height):
+        raw.append(0)  # "None" filter
+        raw += pixels[row * stride:(row + 1) * stride]
+    header = _png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+    return (b"\x89PNG\r\n\x1a\n" + header
+            + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 1))
+            + _png_chunk(b"IEND", b""))
+
+
+def _capture_bgra(width_max: int = 1600, monitor: int | None = None) -> tuple[int, int, bytes]:
+    """Capture the screen (or one monitor) scaled to width_max and return raw BGRA."""
+    if not IS_WINDOWS:
+        raise OSError("Windows only")
+    _set_dpi_aware()
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    user32.GetDC.restype = ctypes.c_void_p
+    user32.GetDC.argtypes = [ctypes.c_void_p]
+    user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+    gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+    gdi32.CreateDIBSection.restype = ctypes.c_void_p
+    gdi32.CreateDIBSection.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(BITMAPINFO), wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, wintypes.DWORD,
+    ]
+    gdi32.SelectObject.restype = ctypes.c_void_p
+    gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    gdi32.SetStretchBltMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdi32.StretchBlt.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+    ]
+    gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+    gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+
+    vx = user32.GetSystemMetrics(76)   # SM_XVIRTUALSCREEN
+    vy = user32.GetSystemMetrics(77)   # SM_YVIRTUALSCREEN
+    vw = user32.GetSystemMetrics(78)   # SM_CXVIRTUALSCREEN
+    vh = user32.GetSystemMetrics(79)   # SM_CYVIRTUALSCREEN
+    if monitor is not None:
+        vx, vy, vw, vh = _monitor_region(monitor)
+    if vw <= 0 or vh <= 0:
+        raise OSError("could not measure the screen")
+
+    scale = min(1.0, width_max / float(vw), width_max / float(vh))
+    width = max(1, int(vw * scale))
+    height = max(1, int(vh * scale))
+
+    screen_dc = user32.GetDC(None)
+    if not screen_dc:
+        raise OSError("GetDC failed")
+    mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+    bitmap = None
+    try:
+        if not mem_dc:
+            raise OSError("CreateCompatibleDC failed")
+        info = BITMAPINFO()
+        info.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        info.bmiHeader.biWidth = width
+        info.bmiHeader.biHeight = -height  # negative = top-to-bottom rows
+        info.bmiHeader.biPlanes = 1
+        info.bmiHeader.biBitCount = 32
+        info.bmiHeader.biCompression = 0  # BI_RGB
+        bits = ctypes.c_void_p()
+        bitmap = gdi32.CreateDIBSection(
+            screen_dc, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
+        if not bitmap or not bits:
+            raise OSError("CreateDIBSection failed")
+        previous = gdi32.SelectObject(mem_dc, bitmap)
+        gdi32.SetStretchBltMode(mem_dc, 4)  # HALFTONE
+        ok = gdi32.StretchBlt(mem_dc, 0, 0, width, height, screen_dc,
+                              vx, vy, vw, vh, 0x00CC0020)  # SRCCOPY
+        gdi32.SelectObject(mem_dc, previous)
+        if not ok:
+            raise OSError("StretchBlt failed")
+        return width, height, ctypes.string_at(bits, width * height * 4)
+    finally:
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        if mem_dc:
+            gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC(None, screen_dc)
+
+
+def _gdi_screenshot(width_max: int = 1600, monitor: int | None = None) -> bytes:
+    """Capture the screen (or a single monitor) and return it as PNG."""
+    width, height, data = _capture_bgra(width_max, monitor)
+    return _png_from_bgra(data, width, height)
+
+
+def stream_frame(monitor: int | None = None, width: int = 1280, quality: int = 70,
+                 fmt: str = "auto") -> tuple[bytes, str, int, int, int]:
+    """One frame of the screen stream.
+
+    Returns (body, mime, width, height, milliseconds_to_capture_and_encode).
+    JPEG when Pillow is available (auto/jpeg format); built-in PNG otherwise.
+    """
+    start = time.perf_counter()
+    # Reading the screen is not an action: dry-run mode can still see the real
+    # screen. Only actions (mouse, keyboard, power) are simulated. That makes the
+    # mirror verifiable without touching the machine.
+    if not IS_WINDOWS:
+        raise OSError("capture is only available on Windows")
+    real_width, real_height, data = _capture_bgra(width, monitor)
+
+    use_jpg = fmt == "jpeg" or (fmt == "auto" and _PIL_IMAGE is not None)
+    if use_jpg:
+        if _PIL_IMAGE is None:
+            raise ActionError("jpeg format is not available (Pillow is missing)", 400)
+        try:
+            image = _PIL_IMAGE.frombuffer("RGBA", (real_width, real_height), data, "raw", "BGRA", 0, 1)
+            image = image.convert("RGB")
+            output = io.BytesIO()
+            image.save(output, "JPEG", quality=quality, optimize=False)
+            body = output.getvalue()
+            mime = "image/jpeg"
+        except (OSError, ValueError, MemoryError) as exc:
+            raise OSError(f"could not encode the frame: {exc}") from exc
+    else:
+        body = _png_from_bgra(data, real_width, real_height)
+        mime = "image/png"
+    ms = int((time.perf_counter() - start) * 1000)
+    return body, mime, real_width, real_height, ms
+
+
+_CAPTURE_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+$g.Dispose()
+$scale = [Math]::Min(1.0, [Math]::Min(1600.0 / $b.Width, 1600.0 / $b.Height))
+if ($scale -lt 1.0) {
+    $w = [int]($b.Width * $scale)
+    $h = [int]($b.Height * $scale)
+    $small = New-Object System.Drawing.Bitmap $w, $h
+    $gs = [System.Drawing.Graphics]::FromImage($small)
+    $gs.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $gs.DrawImage($bmp, 0, 0, $w, $h)
+    $gs.Dispose()
+    $bmp.Dispose()
+    $bmp = $small
+}
+$ms = New-Object System.IO.MemoryStream
+$bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Dispose()
+[Console]::Out.Write([Convert]::ToBase64String($ms.ToArray()))
+"""
+
+
+def _powershell_screenshot() -> bytes:
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-Command", _CAPTURE_SCRIPT],
+        capture_output=True,
+        timeout=25,
+        creationflags=NO_WINDOW,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        detail = (result.stderr or b"").decode("utf-8", "replace")[:200]
+        raise OSError(f"could not capture the screen: {detail or 'no output'}")
+    try:
+        return base64.b64decode(result.stdout.strip())
+    except (ValueError, TypeError) as exc:
+        raise OSError(f"invalid capture: {exc}") from exc
+
+
+def screenshot_png(monitor: int | None = None, width: int = 1600) -> bytes:
+    """Return a PNG of the screen (max width px). Raises OSError on failure."""
+    if not IS_WINDOWS:
+        raise OSError("capture is only available on Windows")
+    try:
+        return _gdi_screenshot(width, monitor)
+    except ActionError:
+        raise
+    except (OSError, ctypes.ArgumentError, ValueError):
+        if monitor is not None:
+            raise OSError("could not capture that monitor")
+        return _powershell_screenshot()
+
+
+
+# ---------------------------------------------------------------------------
+# Actions
+# ---------------------------------------------------------------------------
+
+class ActionError(Exception):
+    def __init__(self, message: str, code: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+
+
+def _int_clamped(value, minimum: int, maximum: int, default: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, n))
+
+
+def _url_allowed(url: str, domains: list[str]) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    if not domains:
+        return True
+    host = parts.hostname.lower()
+    for pattern in domains:
+        pattern = str(pattern).strip().lower()
+        if not pattern:
+            continue
+        if pattern.startswith("*."):
+            base = pattern[2:]
+            if host == base or host.endswith("." + base):
+                return True
+        elif host == pattern:
+            return True
+    return False
+
+
+def _absolute_position(data: dict) -> tuple[int, int]:
+    """Turn (monitor, nx, ny 0..1) into absolute pixels on that monitor."""
+    try:
+        monitor = int(data.get("monitor", 1))
+    except (TypeError, ValueError):
+        raise ActionError("invalid monitor")
+    mx, my, mw, mh = _monitor_region(monitor)  # 400 if the index does not exist
+    try:
+        nx = float(data.get("nx"))
+        ny = float(data.get("ny"))
+    except (TypeError, ValueError):
+        raise ActionError("invalid coordinates (nx, ny)")
+    if not (0.0 <= nx <= 1.0 and 0.0 <= ny <= 1.0):
+        raise ActionError("coordinates out of range (0..1)")
+    x = mx + min(mw - 1, max(0, int(round(nx * (mw - 1)))))
+    y = my + min(mh - 1, max(0, int(round(ny * (mh - 1)))))
+    return x, y
+
+
+def media_action(key: str) -> str:
+    vk = MEDIA_KEYS.get(key)
+    if vk is None:
+        raise ActionError(f"unknown media key: {key}")
+    if is_dry_run():
+        return f"[dry-run] key {key}"
+    _press_vk(vk)
+    return f"key {key} sent"
+
+
+def open_url_action(url: str, domains: list[str]) -> str:
+    if not isinstance(url, str) or not url.strip():
+        raise ActionError("missing url")
+    url = url.strip()
+    if not _url_allowed(url, domains):
+        raise ActionError("url not allowed (http/https and authorized domains only)")
+    if is_dry_run():
+        return f"[dry-run] open {url[:120]}"
+    os.startfile(url)  # noqa: S606 - opens the default browser
+    return f"opening {url[:120]}"
+
+
+def open_app_action(ident: str, apps: list[dict]) -> str:
+    app = next((a for a in apps if a.get("id") == ident), None)
+    if app is None:
+        raise ActionError(f"unknown app: {ident} (check 'apps' in config.json)")
+    path = str(app.get("path") or "")
+    if not path:
+        raise ActionError("the app has no path")
+    if os.path.isabs(path):
+        if not os.path.isfile(path):
+            raise ActionError(f"executable not found for {app.get('name')}")
+        command = [path]
+    else:
+        if not shutil.which(path):
+            raise ActionError(f"cannot find the executable {path}")
+        command = [path]
+    arguments = app.get("arguments") or []
+    if not isinstance(arguments, list):
+        arguments = []
+    if is_dry_run():
+        return f"[dry-run] open {app.get('name')}"
+    subprocess.Popen(
+        command + [str(a) for a in arguments],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        creationflags=0x00000008 if IS_WINDOWS else 0,  # DETACHED_PROCESS
+    )
+    return f"opening {app.get('name')}"
+
+
+def power_action(action: str, cfg: dict, power_state: PowerState, data: dict) -> str:
+    if cfg.get("safe_mode"):
+        raise ActionError("safe mode is active: power action blocked", 403)
+    confirmed = data.get("confirm") is True
+    if action in ("shutdown", "restart", "sleep", "sign_out") and not confirmed:
+        raise ActionError("missing confirm:true for this action", 400)
+    seconds = _int_clamped(data.get("seconds"), 1, 300, int(cfg.get("shutdown_seconds", 20)))
+
+    if is_dry_run():
+        if action in ("shutdown", "restart"):
+            power_state.schedule(action, seconds)
+        return f"[dry-run] {action}"
+
+    if action == "shutdown":
+        run_command(["shutdown", "/s", "/t", str(seconds), "/c", "Remote shutdown (Mando)"])
+        power_state.schedule("shutdown", seconds)
+        return f"shutting down in {seconds} s"
+    if action == "restart":
+        run_command(["shutdown", "/r", "/t", str(seconds), "/c", "Remote restart (Mando)"])
+        power_state.schedule("restart", seconds)
+        return f"restarting in {seconds} s"
+    if action == "sleep":
+        result = run_command(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"], timeout=10)
+        if result.returncode != 0:
+            # Non-interactive sessions (scheduled task, service) cannot suspend
+            # through SetSuspendState: hibernate instead (documented fallback).
+            run_command(["shutdown", "/h"])
+        return "sleeping"
+    if action == "sign_out":
+        run_command(["shutdown", "/l"])
+        return "signing out"
+    if action == "lock":
+        run_command(["rundll32.exe", "user32.dll,LockWorkStation"], timeout=10)
+        return "locked"
+    raise ActionError(f"unknown power action: {action}")
+
+
+def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
+                   screenshot) -> dict:
+    """Dispatch an action and return {'message': str} or raise ActionError."""
+    if not isinstance(data, dict):
+        raise ActionError("invalid body")
+    if action in ("shutdown", "restart", "sleep", "sign_out"):
+        return {"message": power_action(action, cfg, power_state, data)}
+    if action == "lock":
+        return {"message": power_action(action, cfg, power_state, data)}
+    if action == "cancel_shutdown":
+        if is_dry_run():
+            existed = power_state.cancel()
+            if not existed:
+                raise ActionError("no shutdown is pending")
+            return {"message": "[dry-run] shutdown cancelled"}
+        if not power_state.cancel():
+            raise ActionError("no shutdown is pending")
+        result = run_command(["shutdown", "/a"])
+        if result.returncode not in (0, 1116):
+            raise ActionError("Windows could not cancel the shutdown")
+        return {"message": "shutdown cancelled"}
+    if action == "media":
+        return {"message": media_action(str(data.get("key", "")))}
+    if action == "open_url":
+        return {"message": open_url_action(data.get("url"), cfg.get("allowed_domains") or [])}
+    if action == "open_app":
+        return {"message": open_app_action(str(data.get("app", "")), cfg.get("apps") or [])}
+    if action == "screenshot":
+        monitor = None
+        if data.get("monitor") not in (None, "", 0, "all"):
+            try:
+                monitor = int(data.get("monitor"))
+            except (TypeError, ValueError):
+                raise ActionError("invalid monitor")
+            _monitor_region(monitor)  # raises 400 when the index does not exist
+        width = _int_clamped(data.get("width"), 320, 1600, 1600)
+        png = screenshot(monitor, width)
+        return {"message": "screenshot sent", "png_base64": base64.b64encode(png).decode("ascii")}
+    if action == "move_mouse":
+        dx = _int_clamped(data.get("dx"), -3000, 3000, 0)
+        dy = _int_clamped(data.get("dy"), -3000, 3000, 0)
+        if is_dry_run():
+            return {"message": f"[dry-run] mouse {dx},{dy}"}
+        _move_cursor_relative(dx, dy)
+        return {"message": f"mouse moved {dx},{dy}"}
+    if action == "scroll":
+        dy = _int_clamped(data.get("dy"), -2000, 2000, 0)
+        if dy == 0:
+            raise ActionError("dy cannot be 0")
+        if is_dry_run():
+            return {"message": f"[dry-run] scroll {dy}"}
+        _wheel(dy)
+        return {"message": f"scroll {dy}"}
+    if action in ("mouse_down", "mouse_up"):
+        button = str(data.get("button", "left"))
+        if button not in MOUSE_BUTTONS:
+            raise ActionError("invalid button")
+        down, up = MOUSE_BUTTONS[button]
+        if is_dry_run():
+            return {"message": f"[dry-run] mouse {action} {button}"}
+        _mouse_event(down if action == "mouse_down" else up)
+        return {"message": f"mouse {action} {button}"}
+    if action == "click":
+        button = str(data.get("button", "left"))
+        if button not in MOUSE_BUTTONS:
+            raise ActionError("invalid button")
+        down, up = MOUSE_BUTTONS[button]
+        if is_dry_run():
+            return {"message": f"[dry-run] click {button}"}
+        _mouse_event(down)
+        _mouse_event(up)
+        return {"message": f"click {button}"}
+    if action in ("move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at"):
+        x, y = _absolute_position(data)
+        button = str(data.get("button", "left"))
+        if button not in MOUSE_BUTTONS:
+            raise ActionError("invalid button")
+        if is_dry_run():
+            return {"message": f"[dry-run] {action} {button} at {x},{y}"}
+        _move_cursor_abs(x, y)
+        if action != "move_mouse_at":
+            down, up = MOUSE_BUTTONS[button]
+            if action == "click_at":
+                _mouse_event(down)
+                _mouse_event(up)
+            elif action == "mouse_down_at":
+                _mouse_event(down)
+            else:
+                _mouse_event(up)
+        return {"message": f"{action} {button} at {x},{y}"}
+    if action == "key":
+        name = str(data.get("key", "")).strip().lower()
+        vk = SPECIAL_KEYS.get(name)
+        if vk is None:
+            raise ActionError(f"unknown key: {name or '(empty)'}")
+        if is_dry_run():
+            return {"message": f"[dry-run] key {name}"}
+        _press_vk(vk)
+        return {"message": f"key {name}"}
+    if action == "type_text":
+        text = data.get("text")
+        if not isinstance(text, str) or not text:
+            raise ActionError("missing text")
+        if len(text) > 500:
+            raise ActionError("text too long (max 500)")
+        if is_dry_run():
+            return {"message": f"[dry-run] type {len(text)} characters"}
+        _type_text(text)
+        return {"message": "text typed"}
+    raise ActionError(f"unknown action: {action}")
+
+
+# ---------------------------------------------------------------------------
+# HTTP server
+# ---------------------------------------------------------------------------
+
+class MandoServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address, handler, cfg: dict) -> None:
+        super().__init__(address, handler)
+        self.cfg = cfg
+        self.power = PowerState()
+        self._limits: dict[tuple[str, str], collections.deque] = {}
+        self._limits_lock = threading.Lock()
+        self._screenshot_cache: dict[object, dict] = {}
+        self._screenshot_lock = threading.Lock()
+
+    # -- rate limit ---------------------------------------------------------
+    def allow_request(self, ip: str, pointer: bool = False, stream: bool = False) -> bool:
+        """General limit (config), plus a higher separate one for pointer and stream."""
+        if stream:
+            cap = max(1, int(self.cfg.get("stream_requests_per_minute", 3600)))
+            key = (ip, "f")
+        elif pointer:
+            cap = 6000
+            key = (ip, "p")
+        else:
+            cap = max(1, int(self.cfg.get("requests_per_minute", 600)))
+            key = (ip, "g")
+        now = time.time()
+        with self._limits_lock:
+            queue = self._limits.setdefault(key, collections.deque())
+            while queue and now - queue[0] > 60:
+                queue.popleft()
+            if len(queue) >= cap:
+                return False
+            queue.append(now)
+            return True
+
+    # -- screenshot cached for 1 s (per monitor and size) -------------------
+    def screenshot(self, monitor: int | None = None, width: int = 1600) -> bytes:
+        key: object = (monitor if monitor is not None else "all", width)
+        with self._screenshot_lock:
+            entry = self._screenshot_cache.get(key)
+            if entry and time.time() - entry["t"] < 1.0 and entry["png"]:
+                return entry["png"]
+            png = screenshot_png(monitor, width)
+            self._screenshot_cache[key] = {"t": time.time(), "png": png}
+            return png
+
+
+class MandoHandler(BaseHTTPRequestHandler):
+    server_version = "Mando/" + VERSION
+    protocol_version = "HTTP/1.1"
+
+    # -- helpers ------------------------------------------------------------
+    def log_message(self, format: str, *args) -> None:  # keep the console quiet
+        pass
+
+    def _respond(self, status: int, body: bytes, mime: str,
+                 extras: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for key, value in (extras or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
+
+    def _json(self, status: int, data: dict) -> None:
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self._respond(status, body, "application/json; charset=utf-8")
+
+    def _error(self, code: int, message: str) -> None:
+        self._json(code, {"ok": False, "code": code, "error": message})
+
+    def _client_ip(self) -> str:
+        return self.client_address[0] if self.client_address else "?"
+
+    def _query(self) -> dict:
+        parts = urllib.parse.urlsplit(self.path)
+        return {k: v[-1] for k, v in urllib.parse.parse_qs(parts.query).items()}
+
+    def _path(self) -> str:
+        return urllib.parse.urlsplit(self.path).path
+
+    def _token_valid(self) -> bool:
+        expected = str(self.server.cfg.get("token") or "")
+        received = self.headers.get("X-Token") or self._query().get("t") or ""
+        if not expected:
+            return False
+        return hmac.compare_digest(received.encode("utf-8"), expected.encode("utf-8"))
+
+    def _authorized(self, path: str) -> bool:
+        if path == "/api/health":
+            return True
+        if not path.startswith("/api/"):
+            return True
+        if self._token_valid():
+            return True
+        self._error(401, "invalid token")
+        return False
+
+    # -- GET ----------------------------------------------------------------
+    def _requested_monitor(self) -> int | None:
+        raw = (self._query().get("monitor") or "").strip().lower()
+        if raw in ("", "all", "0"):
+            return None
+        try:
+            number = int(raw)
+        except ValueError:
+            raise ActionError("invalid monitor")
+        available = len(monitor_regions())
+        if not (1 <= number <= available):
+            raise ActionError(f"monitor does not exist (there are {available})")
+        return number
+
+    def do_GET(self) -> None:
+        path = self._path()
+        if not self._authorized(path):
+            return
+        if path.startswith("/api/") and path != "/api/stream" and not self.server.allow_request(self._client_ip()):
+            self._error(429, "too many requests, wait a moment")
+            return
+
+        try:
+            if path == "/api/health":
+                self._json(200, {"ok": True, "version": VERSION})
+            elif path == "/api/status":
+                self.server.power.clear_if_expired()
+                self._json(200, full_status(self.server.cfg, self.server.power))
+            elif path == "/api/screenshot":
+                monitor = self._requested_monitor()
+                width = _int_clamped(self._query().get("width"), 320, 1600, 1600)
+                png = self.server.screenshot(monitor, width)
+                self._respond(200, png, "image/png",
+                              {"X-Monitors": str(len(monitor_regions()))})
+            elif path == "/api/stream":
+                if not self.server.allow_request(self._client_ip(), stream=True):
+                    self._error(429, "too many frames, wait a moment")
+                    return
+                raw = (self._query().get("monitor") or "").strip().lower()
+                if raw in ("", "all", "0"):
+                    monitor = 1 if monitor_regions() else None
+                else:
+                    monitor = self._requested_monitor()
+                width = _int_clamped(self._query().get("width"), 320, 1920,
+                                     int(self.server.cfg.get("stream_width", 1280)))
+                quality = _int_clamped(self._query().get("quality"), 30, 95,
+                                       int(self.server.cfg.get("stream_quality", 70)))
+                fmt = (self._query().get("format") or "auto").strip().lower()
+                if fmt not in ("auto", "jpeg", "png"):
+                    raise ActionError("invalid format (auto, jpeg or png)")
+                try:
+                    body, mime, f_width, f_height, ms = stream_frame(
+                        monitor, width, quality, fmt)
+                except OSError:
+                    raise ActionError("could not capture the screen", 500)
+                self._respond(200, body, mime, {
+                    "X-Monitors": str(len(monitor_regions())),
+                    "X-Frame": f"{f_width}x{f_height}",
+                    "X-Capture-Time": str(ms),
+                })
+            elif path == "/api/qr":
+                url = (self._query().get("url") or "").strip()
+                if not url:
+                    url = access_url(self.server.cfg, self.server.server_address[1])
+                elif not url.lower().startswith(("http://", "https://")):
+                    raise ActionError("url must start with http:// or https://")
+                try:
+                    drawing = qr.svg(url, "M", scale=8, border=4)
+                except qr.QRError:
+                    drawing = qr.svg(url, "L", scale=8, border=4)
+                self._respond(200, drawing.encode("utf-8"),
+                              "image/svg+xml; charset=utf-8")
+            elif path.startswith("/api/"):
+                self._error(404, "unknown api route")
+            else:
+                self._serve_static(path)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except ActionError as exc:
+            self._error(exc.code, exc.message)
+        except Exception as exc:  # noqa: BLE001 - never break the server
+            AUDIT.record(self._client_ip(), "GET " + path, False, repr(exc))
+            self._error(500, "internal server error")
+
+    # -- POST ---------------------------------------------------------------
+    def do_POST(self) -> None:
+        path = self._path()
+        if not self._authorized(path):
+            return
+        if path != "/api/action":
+            self._error(404, "unknown api route")
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 64 * 1024:
+                raise ValueError("invalid body")
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("expected a JSON object")
+        except (ValueError, UnicodeDecodeError) as exc:
+            self._error(400, f"invalid json: {exc}")
+            return
+
+        action = str(data.get("action", "")).strip()
+        ip = self._client_ip()
+        try:
+            if not self.server.allow_request(ip, pointer=action in POINTER_ACTIONS):
+                self._error(429, "too many requests, wait a moment")
+                return
+            if action not in AVAILABLE_ACTIONS:
+                raise ActionError(f"unknown action: {action or '(empty)'}")
+            result = execute_action(action, data, self.server.cfg,
+                                    self.server.power, self.server.screenshot)
+            AUDIT.record(ip, action, True, result.get("message", ""))
+            self._json(200, {"ok": True, **result})
+        except ActionError as exc:
+            AUDIT.record(ip, action or "?", False, exc.message)
+            self._error(exc.code, exc.message)
+        except subprocess.TimeoutExpired:
+            AUDIT.record(ip, action, False, "timeout")
+            self._error(500, "the action took too long")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        except Exception as exc:  # noqa: BLE001
+            AUDIT.record(ip, action, False, repr(exc))
+            self._error(500, f"could not execute: {type(exc).__name__}")
+
+    # -- static files -------------------------------------------------------
+    def _serve_static(self, path: str) -> None:
+        relative = urllib.parse.unquote(path.lstrip("/")) or "index.html"
+        if "\x00" in relative:
+            self._error(404, "not found")
+            return
+        target = (STATIC_DIR / relative).resolve()
+        try:
+            target.relative_to(STATIC_DIR.resolve())
+        except ValueError:
+            self._error(404, "not found")
+            return
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.is_file() or target.suffix.lower() not in STATIC_EXTENSIONS:
+            self._error(404, "not found")
+            return
+        try:
+            content = target.read_bytes()
+        except OSError:
+            self._error(404, "not found")
+            return
+        self._respond(
+            200, content,
+            MIME_TYPES.get(target.suffix.lower(), "application/octet-stream"),
+            {"Service-Worker-Allowed": "/"},
+        )
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
+
+
+# ---------------------------------------------------------------------------
+# Startup
+# ---------------------------------------------------------------------------
+
+def create_server(cfg: dict, host: str | None = None, port: int | None = None) -> MandoServer:
+    return MandoServer(
+        (host or str(cfg.get("host", "0.0.0.0")), int(port or cfg.get("port", 8765))),
+        MandoHandler,
+        cfg,
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Mando: PC remote control")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH)
+    parser.add_argument("--host", default=None)
+    parser.add_argument("--port", type=int, default=None)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="do not run real actions (testing)")
+    args = parser.parse_args(argv)
+
+    if args.dry_run:
+        os.environ["MANDO_DRY_RUN"] = "1"
+
+    cfg = load_config(args.config)
+
+    if not STATIC_DIR.is_dir():
+        print(f"[warn] folder {STATIC_DIR} does not exist; the UI will not be available")
+
+    try:
+        server = create_server(cfg, args.host, args.port)
+    except OSError as exc:
+        print(f"[error] could not listen on {args.host or cfg.get('host')}:"
+              f"{args.port or cfg.get('port')} -> {exc}")
+        print("        the port may be in use; change 'port' in config.json")
+        return 1
+
+    port = server.server_address[1]
+    token = cfg.get("token")
+    phone_url = access_url(cfg, port)
+    print()
+    print("  Mando v" + VERSION + " - PC remote control")
+    print("  " + "-" * 52)
+    print(f"  On this PC:   http://127.0.0.1:{port}/?t={token}")
+    print(f"  From phone:   {phone_url}")
+    print()
+    print("  Scan this QR code with your phone (or copy the link above):")
+    try:
+        print(qr.ascii(phone_url, "M", border=1))
+    except UnicodeEncodeError:
+        print("  (this console cannot draw the QR properly; open the link in a browser)")
+    print()
+    if cfg.get("safe_mode"):
+        print("  Safe mode ACTIVE: shutdown/restart/sleep blocked.")
+    if is_dry_run():
+        print("  DRY-RUN: real actions are not executed.")
+    print("  CTRL+C to stop.")
+    print()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nGoodbye.")
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
