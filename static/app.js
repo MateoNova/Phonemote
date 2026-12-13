@@ -11,11 +11,27 @@ const AIR_SENSITIVITY_KEY = 'mando_air_sensitivity';    // air mode sensitivity
 const STATUS_INTERVAL = 5000;    // ms between /api/status polls
 const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
 
+// Client-side settings: they only affect this phone and live in localStorage.
+const SETTINGS_KEY = 'mando_settings';
+
 // Remote joystick.
 const JOYSTICK_DEAD_ZONE = 0.18;  // fraction of the radius that is ignored at the center
 const JOYSTICK_MAX_SPEED = 26;    // cursor pixels per frame, constant past the dead zone
 const POINTER_LIMIT = 2000;       // contract cap for dx/dy
 const MAX_POINTER_IN_FLIGHT = 3;  // unresolved mouse requests at most
+
+// Settings defaults (the joystick constants above are the source of truth).
+const SETTINGS_DEFAULTS = {
+  v: 1,
+  joystickSpeed: JOYSTICK_MAX_SPEED,
+  joystickDeadZone: Math.round(JOYSTICK_DEAD_ZONE * 100),
+  mirrorQuality: 70,       // base JPEG quality of the mirror stream
+  mirrorWidth: 1280,       // base width of the mirror stream
+  vibration: true,
+  wakeLock: true
+};
+const settings = loadSettings();
+let wakeLock = null;       // current Screen Wake Lock, if any
 
 // Mirror (live PC screen).
 const MIRROR_MONITOR_KEY = 'mando_mirror_monitor';
@@ -81,8 +97,8 @@ const mirror = {
   active: false,             // /api/stream loop running
   monitor: 1,
   monitorChosen: false,      // the user picked a monitor (chip or stored preference)
-  width: STREAM_WIDTH_HIGH,
-  quality: STREAM_QUALITY_HIGH,
+  width: settings.mirrorWidth,
+  quality: settings.mirrorQuality,
   cycles: [],                // recent cycle times (ms)
   fpsCycles: [],             // last cycles for the displayed fps average
   lastCycle: 0,
@@ -295,6 +311,22 @@ function init() {
   el.keyboardClose = $('#keyboard-close');
   el.quickKeys = $('.quick-keys');
 
+  // Settings tab.
+  el.settingsSpeed = $('#settings-speed');
+  el.settingsSpeedValue = $('#settings-speed-value');
+  el.settingsDeadzone = $('#settings-deadzone');
+  el.settingsDeadzoneValue = $('#settings-deadzone-value');
+  el.settingsQuality = $('#settings-quality');
+  el.settingsWidth = $('#settings-width');
+  el.settingsVibration = $('#settings-vibration');
+  el.settingsWake = $('#settings-wake');
+  el.settingsMachine = $('#settings-machine');
+  el.settingsVersion = $('#settings-version');
+  el.settingsUrl = $('#settings-url');
+  el.settingsCopy = $('#settings-copy');
+  el.settingsForget = $('#settings-forget');
+  el.settingsReset = $('#settings-reset');
+
   el.toast = $('#toast');
 
   // Access code form.
@@ -329,12 +361,13 @@ function init() {
 
   document.addEventListener('visibilitychange', onVisibilityChange);
 
-  // Joystick, air mode and QR card.
+  // Joystick, air mode, QR card and preferences.
   initJoystick();
   initJoystickHelp();
   initAirMode();
   initQrCard();
   initMirror();
+  initSettings();
 
   setTab('power');
 
@@ -524,6 +557,12 @@ function applyStatus(data) {
   el.machineUser.textContent = data.user ? 'User: ' + data.user : 'Phonemote';
   const security = data.security || {};
   el.safeModeBanner.hidden = !security.safe_mode;
+
+  // Settings tab: connection summary (machine, server version, masked link).
+  el.settingsMachine.textContent =
+    'This device is connected to ' + (data.machine || 'the PC') + '.';
+  el.settingsVersion.textContent = 'Version: ' + (data.version || '—');
+  renderSettingsLink();
 
   // Power and network.
   const power = data.power || {};
@@ -872,6 +911,9 @@ function initJoystickHelp() {
 }
 
 function vibrate(milliseconds) {
+  if (!settings.vibration) {
+    return; // the user turned vibration off in Settings
+  }
   try {
     if (navigator.vibrate) {
       navigator.vibrate(milliseconds);
@@ -950,14 +992,15 @@ function joystickFrame(now) {
   joystick.lastTime = now;
 
   const magnitude = Math.min(1, Math.hypot(joystick.nx, joystick.ny));
-  if (magnitude > JOYSTICK_DEAD_ZONE) {
+  const deadZone = settings.joystickDeadZone / 100;
+  if (magnitude > deadZone) {
     // Constant speed in the stick direction (normalized, so diagonals do not
     // move faster). Pushing farther does not change the speed.
     const ux = joystick.nx / magnitude;
     const uy = joystick.ny / magnitude;
     accumulatePointer(
-      ux * JOYSTICK_MAX_SPEED * elapsed,
-      uy * JOYSTICK_MAX_SPEED * elapsed
+      ux * settings.joystickSpeed * elapsed,
+      uy * settings.joystickSpeed * elapsed
     );
   }
   joystick.frame = window.requestAnimationFrame(joystickFrame);
@@ -1588,11 +1631,11 @@ function adjustStreamQuality() {
     mirror.cycles = [];
   } else if (
     average < CYCLE_UP_MS &&
-    mirror.width < STREAM_WIDTH_HIGH &&
+    mirror.width < settings.mirrorWidth &&
     mirror.cycles.length === CYCLE_WINDOW
   ) {
-    mirror.width = STREAM_WIDTH_HIGH;
-    mirror.quality = STREAM_QUALITY_HIGH;
+    mirror.width = settings.mirrorWidth;
+    mirror.quality = settings.mirrorQuality;
     mirror.cycles = [];
   }
 }
@@ -2095,6 +2138,213 @@ async function sendKeyboardAction(action, params) {
   }
 }
 
+/* ---------- Client-side settings (localStorage) ---------- */
+
+/* Reads and validates the stored settings: unknown/invalid values fall back to
+   the defaults, so a corrupt entry can never break the UI. */
+function loadSettings() {
+  const result = Object.assign({}, SETTINGS_DEFAULTS);
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) {
+      return result;
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return result;
+    }
+    result.joystickSpeed = clampSetting(parsed.joystickSpeed, 8, 60, SETTINGS_DEFAULTS.joystickSpeed, 2);
+    result.joystickDeadZone = clampSetting(parsed.joystickDeadZone, 5, 40, SETTINGS_DEFAULTS.joystickDeadZone, 1);
+    result.mirrorQuality = pickSetting(parsed.mirrorQuality, [50, 70, 85], SETTINGS_DEFAULTS.mirrorQuality);
+    result.mirrorWidth = pickSetting(parsed.mirrorWidth, [720, 1280, 1920], SETTINGS_DEFAULTS.mirrorWidth);
+    result.vibration = typeof parsed.vibration === 'boolean' ? parsed.vibration : SETTINGS_DEFAULTS.vibration;
+    result.wakeLock = typeof parsed.wakeLock === 'boolean' ? parsed.wakeLock : SETTINGS_DEFAULTS.wakeLock;
+  } catch (error) {
+    // Unreadable storage: keep the defaults.
+  }
+  return result;
+}
+
+function saveSettings() {
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (error) {
+    // No storage: the change only lasts for this visit.
+  }
+}
+
+function clampSetting(value, min, max, fallback, step) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return fallback;
+  }
+  const rounded = Math.round(number / step) * step;
+  return Math.max(min, Math.min(max, rounded));
+}
+
+function pickSetting(value, allowed, fallback) {
+  const number = Number(value);
+  return allowed.indexOf(number) !== -1 ? number : fallback;
+}
+
+/* Copies the defaults into the controls (first paint and after a reset). */
+function applySettingsToControls() {
+  el.settingsSpeed.value = String(settings.joystickSpeed);
+  el.settingsSpeedValue.textContent = settings.joystickSpeed + ' px/frame';
+  el.settingsDeadzone.value = String(settings.joystickDeadZone);
+  el.settingsDeadzoneValue.textContent = settings.joystickDeadZone + '%';
+  el.settingsQuality.value = String(settings.mirrorQuality);
+  el.settingsWidth.value = String(settings.mirrorWidth);
+  el.settingsVibration.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
+  el.settingsWake.setAttribute('aria-checked', settings.wakeLock ? 'true' : 'false');
+}
+
+/* Full access link rebuilt in JS: the token is never painted nor stored in a
+   DOM attribute, only the masked version is shown. */
+function accessLink() {
+  const link = phoneLink();
+  if (link) {
+    return link;
+  }
+  if (!token) {
+    return '';
+  }
+  const port = window.location.port ? ':' + window.location.port : '';
+  const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
+  return protocol + '//' + window.location.hostname + port + '/?t=' + encodeURIComponent(token);
+}
+
+function renderSettingsLink() {
+  if (!el.settingsUrl) {
+    return;
+  }
+  const link = accessLink();
+  el.settingsUrl.textContent = link ? link.replace(/\?t=.*$/, '?t=••••') : '—';
+}
+
+async function copyAccessLink() {
+  const link = accessLink();
+  if (!link) {
+    toast('There is no access link yet.', 'warning');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(link);
+    toast('Link copied to the clipboard.', 'ok');
+  } catch (error) {
+    // No clipboard permission: offer the link so it can be copied by hand.
+    window.prompt('Copy this link on your phone:', link);
+  }
+}
+
+function initSettings() {
+  applySettingsToControls();
+  // Persist the sanitized values on first load so the defaults are explicit.
+  saveSettings();
+
+  el.settingsSpeed.addEventListener('input', () => {
+    settings.joystickSpeed = Number(el.settingsSpeed.value);
+    el.settingsSpeedValue.textContent = settings.joystickSpeed + ' px/frame';
+    saveSettings();
+  });
+
+  el.settingsDeadzone.addEventListener('input', () => {
+    settings.joystickDeadZone = Number(el.settingsDeadzone.value);
+    el.settingsDeadzoneValue.textContent = settings.joystickDeadZone + '%';
+    saveSettings();
+  });
+
+  el.settingsQuality.addEventListener('change', () => {
+    settings.mirrorQuality = Number(el.settingsQuality.value);
+    mirror.quality = settings.mirrorQuality;
+    saveSettings();
+    if (mirror.active) {
+      restartStream();
+    }
+  });
+
+  el.settingsWidth.addEventListener('change', () => {
+    settings.mirrorWidth = Number(el.settingsWidth.value);
+    mirror.width = settings.mirrorWidth;
+    saveSettings();
+    if (mirror.active) {
+      restartStream();
+    }
+  });
+
+  el.settingsVibration.addEventListener('click', () => {
+    settings.vibration = !settings.vibration;
+    el.settingsVibration.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
+    saveSettings();
+    if (settings.vibration) {
+      vibrate(8); // immediate feedback that it is back on
+    }
+  });
+
+  el.settingsWake.addEventListener('click', () => {
+    settings.wakeLock = !settings.wakeLock;
+    el.settingsWake.setAttribute('aria-checked', settings.wakeLock ? 'true' : 'false');
+    saveSettings();
+    updateWakeLock();
+  });
+
+  el.settingsCopy.addEventListener('click', copyAccessLink);
+  el.settingsForget.addEventListener('click', forgetTokenWithConfirm);
+
+  // Destructive: same two-tap confirmation pattern as the Power buttons.
+  el.settingsReset.addEventListener('click', () => {
+    if (el.settingsReset.dataset.waiting !== 'yes') {
+      requestConfirmation(el.settingsReset);
+      return;
+    }
+    cancelConfirmation(el.settingsReset);
+    resetSettings();
+  });
+
+  renderSettingsLink();
+}
+
+function resetSettings() {
+  Object.assign(settings, SETTINGS_DEFAULTS);
+  saveSettings();
+  applySettingsToControls();
+  mirror.width = settings.mirrorWidth;
+  mirror.quality = settings.mirrorQuality;
+  if (mirror.active) {
+    restartStream();
+  }
+  updateWakeLock();
+  toast('Settings reset', 'ok');
+}
+
+/* Keeps the screen awake only where it makes sense (Remote/Mirror, visible).
+   Unsupported browsers (iOS) simply do nothing. */
+async function updateWakeLock() {
+  const wanted = settings.wakeLock &&
+    (tab === 'screen' || tab === 'mirror') &&
+    document.visibilityState === 'visible';
+  if (wanted) {
+    if (wakeLock || !navigator.wakeLock) {
+      return;
+    }
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    } catch (error) {
+      wakeLock = null; // permission denied or unsupported: degrade silently
+    }
+  } else if (wakeLock) {
+    try {
+      await wakeLock.release();
+    } catch (error) {
+      // Already released.
+    }
+    wakeLock = null;
+  }
+}
+
 /* ---------- Tabs ---------- */
 
 function setTab(name) {
@@ -2131,6 +2381,7 @@ function setTab(name) {
   } else {
     stopStream();
   }
+  updateWakeLock();
   window.scrollTo({ top: 0 });
 }
 
@@ -2167,10 +2418,12 @@ function onVisibilityChange() {
     if (tab === 'mirror') {
       startStream();
     }
+    updateWakeLock();
   } else {
     // No browser tab in sight: no frames to request and no stick to keep.
     stopStream();
     stopJoystick();
+    updateWakeLock();
   }
 }
 

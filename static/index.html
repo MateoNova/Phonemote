@@ -111,6 +111,10 @@
       <path d="M4 15v5h5"/>
       <path d="M20 15v5h-5"/>
     </symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="3"/>
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+    </symbol>
   </svg>
 
   <!-- Access code screen: shown when there is no token or the API returns 401. -->
@@ -202,6 +206,11 @@
                 aria-selected="false" aria-controls="view-apps" data-tab="apps">
           <svg class="icon" aria-hidden="true"><use href="#i-apps"/></svg>
           <span>Apps</span>
+        </button>
+        <button id="tab-settings" class="tab" type="button" role="tab"
+                aria-selected="false" aria-controls="view-settings" data-tab="settings">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
+          <span>Settings</span>
         </button>
       </div>
     </nav>
@@ -433,6 +442,109 @@
             Open on the PC
           </button>
         </form>
+      </section>
+
+      <!-- Settings tab: client-side preferences, saved in this browser only. -->
+      <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" hidden>
+
+        <h2 class="section-title">Joystick</h2>
+        <div class="settings-card">
+          <div class="setting">
+            <div class="setting-head">
+              <label class="setting-name" for="settings-speed">Cursor speed</label>
+              <output id="settings-speed-value" class="setting-value" for="settings-speed">26 px/frame</output>
+            </div>
+            <input id="settings-speed" class="setting-range" type="range"
+                   min="8" max="60" step="2" value="26">
+            <p class="setting-help">How many pixels the cursor moves every frame.</p>
+          </div>
+
+          <div class="setting">
+            <div class="setting-head">
+              <label class="setting-name" for="settings-deadzone">Dead zone</label>
+              <output id="settings-deadzone-value" class="setting-value" for="settings-deadzone">18%</output>
+            </div>
+            <input id="settings-deadzone" class="setting-range" type="range"
+                   min="5" max="40" step="1" value="18">
+            <p class="setting-help">How far you must push the stick before the cursor starts moving.</p>
+          </div>
+
+          <p class="note">Speed is constant past the dead zone.</p>
+        </div>
+
+        <h2 class="section-title">Mirror</h2>
+        <div class="settings-card">
+          <label class="setting-row" for="settings-quality">
+            <span class="setting-name">Image quality</span>
+            <select id="settings-quality" class="setting-select">
+              <option value="50">Low</option>
+              <option value="70" selected>Medium</option>
+              <option value="85">High</option>
+            </select>
+          </label>
+          <label class="setting-row" for="settings-width">
+            <span class="setting-name">Image size</span>
+            <select id="settings-width" class="setting-select">
+              <option value="720">Small</option>
+              <option value="1280" selected>Normal</option>
+              <option value="1920">Sharp</option>
+            </select>
+          </label>
+          <p class="note">Higher values look sharper but use more Wi-Fi.</p>
+        </div>
+
+        <h2 class="section-title">Feedback</h2>
+        <div class="settings-card">
+          <div class="setting-row">
+            <div class="setting-text">
+              <p id="settings-vibration-title" class="setting-name">Vibration</p>
+              <p class="setting-help">A short buzz when you press the remote keys.</p>
+            </div>
+            <button id="settings-vibration" class="switch" type="button" role="switch"
+                    aria-checked="true" aria-labelledby="settings-vibration-title">
+              <span class="switch-knob" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-text">
+              <p id="settings-wake-title" class="setting-name">Keep the screen on</p>
+              <p class="setting-help">Stops the phone from sleeping on Remote and Mirror.</p>
+            </div>
+            <button id="settings-wake" class="switch" type="button" role="switch"
+                    aria-checked="true" aria-labelledby="settings-wake-title">
+              <span class="switch-knob" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <h2 class="section-title">Connection</h2>
+        <div class="settings-card">
+          <p id="settings-machine" class="settings-line">This device is connected to the PC.</p>
+          <p id="settings-version" class="settings-line">Version: —</p>
+          <p class="settings-label">Access link:</p>
+          <p id="settings-url" class="settings-url">—</p>
+          <div class="settings-actions">
+            <button id="settings-copy" class="button secondary" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-open"/></svg>
+              Copy link
+            </button>
+            <button id="settings-forget" class="button secondary" type="button">
+              Forget token on this device
+            </button>
+          </div>
+        </div>
+
+        <h2 class="section-title">Reset</h2>
+        <div class="settings-card">
+          <p class="setting-help">Restores the default values of every setting above.</p>
+          <button id="settings-reset" class="action settings-reset" type="button"
+                  data-label="Reset settings">
+            <span class="action-name">Reset settings to defaults</span>
+            <span class="action-warning">Are you sure? Tap again.</span>
+          </button>
+        </div>
+
       </section>
 
     </main>
