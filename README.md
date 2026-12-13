@@ -1,0 +1,439 @@
+# Mando — control your Windows PC from your phone
+
+A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
+interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, drive
+the mouse with your finger on a touchpad, and **see the PC screen live** (Mirror tab) to tap exactly
+where you want. Everything stays on your local network (or goes through a private tunnel). This
+documentation covers API version **1.3**.
+
+The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
+
+## What it does
+
+- Machine status: hostname, user, IP and SSID, power/battery, open windows, monitors, time and uptime.
+- Power: shut down, restart, sleep, cancel a pending shutdown, lock, sign out.
+- Media: play/pause, next, previous, volume up/down, mute.
+- Apps and URLs: open an allowed URL or an app defined in `config.json` (Chrome, Edge, Firefox,
+  VS Code, File Explorer, Notepad and Calculator ship by default).
+- Mouse: touchpad on the Screen tab (move, left/right click, scroll, drag and drop), click buttons and
+  an optional air mode driven by the phone's gyroscope (experimental).
+- Mirror: the PC screen live on the Mirror tab, with tap-to-click at the exact spot, double tap,
+  long-press to drag, two-finger zoom and a floating keyboard to type on the PC.
+- Easy access: on startup the console prints the phone URL and a QR code; the web UI opened from the
+  PC shows a "Connect from your phone" card with the same QR code and a button to copy the link.
+- Token auth, a 600 requests/minute per-IP limit (6000/min for pointer actions, 3600/min for mirror
+  frames) and an audit trail in `mando.log`.
+
+## What it doesn't do
+
+- It does not power the PC on from off. With the PC off there is no server; you need a smart plug,
+  Ethernet Wake-on-LAN, or to leave the PC on. See
+  [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md).
+- It does not stream video or audio: the Mirror tab requests individual frames, without sound and
+  without a continuous stream. One monitor at a time.
+- It does not use `/api/screenshot` in the UI: that PNG route is still in the API if you call it by
+  hand, but the web UI only requests frames from `/api/stream` for the Mirror tab.
+- It does not provide HTTPS itself. To use it outside your home, use a tunnel (Tailscale, Cloudflare,
+  ngrok); see [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md).
+- It does not need administrator rights: it runs on Python 3.12 and its standard library. Pillow is
+  optional: if installed, the Mirror tab is much smoother (see [Smoothness tips](#smoothness-tips)).
+
+## Requirements
+
+- Windows 10/11.
+- Python 3.12 installed (`py -3.12 -V` must respond). If you don't have it:
+  `winget install Python.Python.3.12` or download it from python.org.
+- PC and phone on the same Wi-Fi/LAN (for local use).
+- TCP port 8765 free.
+- Optional: Pillow, only to make the Mirror tab smooth (`py -3.12 -m pip install pillow`). Everything
+  works without it, but frames are heavy PNGs and slower.
+
+## Quick start
+
+1. Start the server. The easiest way is to double-click [`start.bat`](start.bat): it reads `port` and
+   `token` from `config.json`, opens a console with the log and opens the PC browser at the phone link
+   so you see the QR code right away. Or start it by hand in a console:
+
+   ```powershell
+   cd C:\Users\YOUR_USER\Mando
+   py -3.12 server.py
+   ```
+
+   On first run a `config.json` is created with a random token.
+
+2. The console prints the **phone URL** (`http://IP:8765/?t=TOKEN`) and an **ASCII QR code**. Point
+   your phone camera at the QR code: it opens Mando directly. The phone must be on the same Wi-Fi as
+   the PC.
+
+3. If you would rather not scan the console: open `http://127.0.0.1:8765/?t=TOKEN` in the PC browser.
+   A **"Connect from your phone"** card appears at the top with the same QR code and a **Copy link**
+   button so you can send it by hand (messaging, notes, etc.).
+
+4. The classic link still works: `http://192.168.1.100:8765/?t=TOKEN`. The UI stores the token in the
+   browser and cleans the URL, so afterwards you can open `http://192.168.1.100:8765/` without a
+   token in the address bar. To print the token in PowerShell:
+
+   ```powershell
+   (Get-Content .\config.json -Raw | ConvertFrom-Json).token
+   ```
+
+5. The scheduled task (see [Automatic startup](#automatic-startup-optional)) runs `start.bat` with
+   `--no-pause` and does not open a browser. On first run, when `config.json` does not exist yet, the
+   `.bat` has no token yet: use the console QR code.
+
+If the PC changes IP, the link changes. Pin the IP with a DHCP reservation on the router (see
+[Troubleshooting](#troubleshooting)). If you use a tunnel, the QR link is configured with
+`public_url` (see [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md)).
+
+If you open the URL without a token (`http://192.168.1.100:8765/`), you get the "Access code" screen:
+paste the token from `config.json` and go in. The header button (forget code) clears the token stored
+on that browser. If you open that screen from the PC itself, it also shows the phone QR card.
+
+### Environment variables
+
+| Variable | Effect |
+|---|---|
+| `MANDO_TOKEN` | Overrides the `token` from `config.json` for that run. |
+| `MANDO_PUBLIC_URL` | Overrides `public_url` from `config.json` for that run. |
+| `MANDO_DRY_RUN=1` | Runs no real actions: answers `[dry-run] <action>`. Handy for testing. |
+
+## Basic usage
+
+The UI is organized into five tabs:
+
+- **Power** (default tab): shut down, restart, sleep, lock, sign out and cancel a pending shutdown.
+  Machine status sits below: battery and power, network and uptime. Destructive actions ask for
+  confirmation with a second tap; shutdown and restart have a 20 s countdown (configurable) and a
+  panel to cancel them.
+- **Media**: play/pause, previous, next, volume up/down and mute. They act on the PC's active window.
+- **Screen**: a large touchpad to drive the mouse, left/right click buttons and the optional air mode.
+  Details in [Your phone as a remote](#your-phone-as-a-remote).
+- **Mirror**: the PC screen live, with absolute tap and a floating keyboard. Details in
+  [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone).
+- **Apps**: launches the apps from `config.json` and opens a URL in the PC browser.
+
+The header shows the machine name, the user and whether there is a connection to the PC. A banner at
+the top appears while `safe_mode` is active.
+
+## Screenshots
+
+| Screen | Image |
+|---|---|
+| Power tab | ![Power tab](screenshots/phone-power.png) |
+| Media tab | ![Media tab](screenshots/phone-media.png) |
+| Screen tab (touchpad) | ![Screen tab](screenshots/phone-screen.png) |
+| Apps tab | ![Apps tab](screenshots/phone-apps.png) |
+| Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
+| Mirror keyboard | ![Mirror keyboard](screenshots/phone-mirror-keyboard.png) |
+| Access QR code | ![Access QR code](screenshots/phone-qr.png) |
+| Screen tab on a small phone (320 px) | ![Small screen](screenshots/phone-screen-small.png) |
+
+## Your phone as a remote
+
+The Screen tab turns your phone into a mouse. Everything is done with gestures on the touchpad.
+
+| Touchpad gesture | What it does |
+|---|---|
+| One finger dragging | Moves the cursor. |
+| Short tap | Left click. |
+| Two fingers tapping together | Right click. |
+| Two fingers sliding vertically | Scroll (up/down). |
+| Hold for half a second and drag | Drag and drop. |
+
+Under the hood each gesture maps to an API call: `move_mouse`, `click`, `scroll`, `mouse_down` and
+`mouse_up` (drag = down, move, up). Requests are sent per frame, so the cursor does not build up lag.
+
+- **Click**: *Left click* and *Right click* buttons, in case you would rather press than tap.
+- **Air mode** (experimental): a switch on the Screen tab. It moves the cursor by tilting the phone.
+  On iOS it asks for sensor permission; it has a sensitivity control and a *Calibrate* button. If the
+  browser does not expose the sensors, the block does not appear.
+- **To see where you tap**: the Screen tab moves the cursor "blind". If you want to see the screen and
+  click exactly, use the **Mirror** tab.
+- The access QR code is still available: on the PC the **"Connect from your phone"** card appears; on
+  the phone it is not shown, because you are already in.
+
+## See and control your PC from your phone
+
+The **Mirror** tab shows the PC screen live and turns the phone into an absolute mouse: you do not
+move a relative cursor, you touch the exact spot. The target is 10-20 frames per second; on the same
+Wi-Fi, with Pillow installed, the usual result is 15-18 fps.
+
+- **Short tap**: left click right at the tapped spot.
+- **Double tap**: double click.
+- **Long press and drag**: holds the button down and drags (move windows, select text or files).
+- **Two fingers**: inspection zoom (from 1× to 4×); dragging with two fingers pans the zoomed view.
+  Two fingers without pinching only moves the cursor, no click.
+- **Fullscreen**: button in the Mirror top bar.
+- **Monitor chips**: when there is more than one monitor they appear at the top; the chosen one is
+  remembered on the phone and, if you have not chosen yet, the primary monitor (the one with the
+  taskbar) is used. With a single monitor they are hidden.
+- **Floating keyboard** (**Keyboard** button): opens a text field that sends what you type to the PC
+  character by character, plus quick-key buttons (Enter, Esc, Tab, Backspace, arrows and Delete).
+  While the keyboard is open, Mirror taps are paused so no ghost clicks are generated.
+- **fps indicator**: the bar shows frames per second and the current width; if the phone cannot keep
+  up, lower the width and quality on its own.
+
+The stream only runs while the Mirror tab is open: switching tabs or minimizing the app stops it, and
+no lag builds up because each frame is requested after the previous one has been painted.
+
+### Smoothness tips
+
+- **Install Pillow**: `py -3.12 -m pip install pillow`. With Pillow every frame is JPEG; without it the
+  server uses its own PNG encoder, which is much slower and produces frames of several MB.
+- **Decent Wi-Fi**: the Mirror tab moves about 80 KB per frame at 1280x720 with JPEG (hundreds of KB/s
+  during active use). On 4G or weak Wi-Fi, lower the width.
+- **Lower `width`/`quality`** if the network cannot keep up. The phone already does this on its own
+  when it detects slow cycles; you can also set the defaults in `config.json` (`stream_width`,
+  `stream_quality`).
+- **Limits**: 3600 mirror frames/minute per IP, one monitor at a time, and the stream only runs with
+  the tab open. Past the limit the server answers 429.
+
+> **Warning:** the Mirror tab and its keyboard give full control of the PC (mouse, keystrokes and
+> text). Use it with a token and, outside your home, through a private tunnel; do not expose the port
+> to the Internet.
+
+## Configuration (`config.json`)
+
+It is created on first run. Main fields:
+
+| Field | Default | Purpose |
+|---|---|---|
+| `token` | random | API and UI authentication. |
+| `host` | `0.0.0.0` | Interface to listen on (accepts connections from the network). |
+| `port` | `8765` | TCP port. |
+| `safe_mode` | `false` | `true` blocks shutdown/restart/sleep/sign out/lock (HTTP 403). |
+| `shutdown_seconds` | `20` | Default countdown for shutdown/restart (1..300). |
+| `requests_per_minute` | `600` | General `/api` requests per IP per minute. Pointer actions have their own quota (6000/min) and mirror frames another (`stream_requests_per_minute`). |
+| `stream_width` | `1280` | Default Mirror frame width (320..1920). Optional: 1280 if missing. |
+| `stream_quality` | `70` | Default Mirror JPEG quality (30..95). Optional: 70 if missing. |
+| `stream_requests_per_minute` | `3600` | Mirror frames per IP per minute (`/api/stream`). Optional: 3600 if missing. |
+| `public_url` | empty | URL encoded in the QR code and the card link when you use a tunnel, e.g. `https://my-pc.tailnet.ts.net/?t=TOKEN`. Empty = `http://LAN_IP:PORT/?t=TOKEN`. |
+| `apps` | list | Apps that can be opened, with `id`, `name`, `path` and `args`. |
+| `allowed_domains` | list | Domains that `open_url` may open; empty = any http/https. |
+
+`config.example.json` is the safe template: every field, with a placeholder token and no real
+secrets. Copy it to `config.json` or let the server create that file. `config.json` holds your token:
+it is in `.gitignore` and must never be uploaded to a repository or sent through messaging apps.
+
+Changing `token` invalidates the saved token on phones: open the `?t=...` link again. If you delete
+`config.json`, a new token is generated.
+
+## Security
+
+> **Warning:** the token gives full control of the PC: mouse, keyboard, screenshots and the live
+> Mirror tab. Anyone with the token who can reach the port can control it. Treat the token like a
+> master password; the QR code contains that token.
+
+- **Token**: without a valid token the API answers 401 (except `GET /api/health`). It is compared in
+  constant time. Do not paste it on public sites or share it. `config.json` contains the token: do not
+  commit it, back it up or send it through messaging apps.
+- **safe_mode**: set `"safe_mode": true` to keep the UI read-only plus media, with no access to
+  shutdown, restart, sleep, sign out or lock.
+- **Never expose port 8765 directly to the Internet.** Use a private tunnel: Tailscale (recommended),
+  or Cloudflare Tunnel/ngrok with HTTPS. See [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md).
+- **Firewall**: Windows asks the first time. Allow it only on **private** networks. If you denied the
+  prompt, create the rule as administrator:
+  `New-NetFirewallRule -DisplayName "Mando (8765)" -Direction Inbound -Protocol TCP -LocalPort 8765 -Action Allow -Profile Private`
+- **Screen privacy**: the Mirror tab (and `/api/screenshot`) shows the PC screen: a capture can leave
+  emails, passwords or messages in view. Avoid having secrets on screen if you will use the Mirror tab
+  near other people. The Mirror tab runs over HTTP without TLS of its own: at home it does not matter;
+  outside, use a private tunnel.
+- **Audit**: every action goes to `mando.log` (IP, action, result). It rotates at 1 MB.
+
+## Automatic startup (optional)
+
+A **user** scheduled task, no administrator required. It runs `start.bat` at logon with a hidden
+window, 3 retries if the server crashes, and replaces a previous installation.
+
+```powershell
+cd C:\Users\YOUR_USER\Mando
+powershell -ExecutionPolicy Bypass -File .\install-task.ps1
+```
+
+To remove it:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -Uninstall
+```
+
+To start it right away without signing out and back in:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -StartNow
+```
+
+Checks: `Get-ScheduledTask -TaskName Mando`; history in Event Viewer → Applications and Services Logs
+→ Microsoft → Windows → TaskScheduler. The server starts when the user logs on; if the PC reboots and
+nobody logs in, it does not start. The task uses `--no-pause`, so it does not open a browser.
+
+You can also double-click [`start.bat`](start.bat) to start it by hand with a visible console and a
+browser opened at the phone link.
+
+## Troubleshooting
+
+**Windows Firewall asks for permission and I denied it.** Allow it again in Windows Defender Firewall
+→ Allow an app → Change settings → Python, or create the rule from the security section. Without the
+rule the phone cannot connect even if the server says it is listening.
+
+**Port 8765 is already in use.** Find the process using it and change the port:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8765 -ErrorAction SilentlyContinue |
+  Select-Object LocalAddress, LocalPort, State, OwningProcess
+netstat -ano | findstr :8765
+```
+
+If another program owns it, edit `port` in `config.json` (for example `8766`) and restart the server.
+
+**The PC IP changes.** The router assigns it by DHCP. Open the router and create a **DHCP reservation**
+for the adapter's MAC:
+
+```powershell
+Get-NetAdapter | Where-Object Status -eq 'Up' | Select-Object Name, MacAddress, LinkSpeed
+```
+
+Alternative: a fixed IP outside the router's DHCP range. If the QR code no longer opens on the phone,
+the link has an old IP: scan it again from the console or the PC card.
+
+**The QR code does not render in the console.** Some terminals do not draw the ASCII QR code well. The
+server warns and keeps going: open `http://127.0.0.1:8765/?t=TOKEN` in the PC browser and use the web
+card, or fetch the SVG by hand with `http://127.0.0.1:8765/api/qr?t=TOKEN`.
+
+**The QR card does not appear.** It is only shown if you open the UI from the PC itself (`localhost` or
+`127.0.0.1`). If you enter through the LAN IP from another device, it does not show; use the manual
+link.
+
+**I use a tunnel and the QR code points at the local IP.** Set `public_url` in `config.json` to the
+full public URL (including `?t=TOKEN`) and restart the server.
+
+**The phone does not connect.**
+1. Is it on the same Wi-Fi? Some routers isolate clients (AP isolation) and block PC↔phone traffic.
+2. Try from the PC itself: `Invoke-RestMethod http://127.0.0.1:8765/api/health`.
+3. Are you using the right IP? Check that it is not `127.0.0.1` or a VPN adapter.
+4. Token? A 401 means a wrong token; scan the QR code again or copy the whole `?t=...` link.
+
+**`py -3.12` is not found.** Install Python 3.12, or check `py -0p`. `start.bat` requires `py -3.12` on
+purpose so the server always runs on the expected version.
+
+**401 / 429.** 401 = invalid token (reopen the magic link). 429 = you hit the per-IP limit: 600 general
+requests/minute, 6000 pointer actions or 3600 mirror frames; wait a minute.
+
+**The Mirror tab is choppy or slow to paint.** 1) Check that Pillow is installed:
+`py -3.12 -c "import PIL; print(PIL.__version__)"`. Without Pillow frames are PNGs of several MB.
+2) Lower the width or quality (`stream_width`/`stream_quality` in config, or the URL parameters).
+3) A slow tunnel hurts the Mirror tab: Tailscale goes direct; Cloudflare/ngrok add a hop. 4) Move
+closer to the router: the Mirror tab moves more data than the touchpad.
+
+**The Mirror tab does not connect.** Check `Invoke-RestMethod http://127.0.0.1:8765/api/health` and
+request a frame by hand: `http://127.0.0.1:8765/api/stream?t=TOKEN`. A 429 means you passed the 3600
+frames/minute; a 400 means checking `monitor` or `format`.
+
+**The touchpad is choppy.** It sends many small requests; check that you are not going through a slow
+tunnel (Tailscale goes direct, Cloudflare/ngrok add a hop) and that the PC is not overloaded.
+
+**The server does not start.** Run `py -3.12 server.py` in a console to see the real error, and check
+`mando.log`.
+
+## API
+
+Authentication: header `X-Token: TOKEN` or query `?t=TOKEN`. Without a valid token: `401`.
+Errors: `400` bad request, `401` token, `403` safe mode, `429` rate limit, `500` internal error (never
+a traceback to the client). Every error body is `{"ok": false, "error": "...", "code": <status>}`.
+Every response is JSON (`{"ok": ...}`) except images: PNG screenshot, Mirror frame (JPEG or PNG) and
+QR SVG. Parameter ranges, validation rules and exact response shapes are defined in
+[`CONTRACT.md`](CONTRACT.md).
+
+| Method and path | Description |
+|---|---|
+| `GET /api/health` | No token. `{"ok":true,"version":"1.3"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), battery, available actions and `version` (`1.3`). |
+| `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
+| `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
+| `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
+| `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. |
+
+Screenshots are cached for 1 second at most; stream frames are not cached (`no-store`). Neither
+upscales the image: if you request more width than the monitor, you get the real size.
+
+### `POST /api/action` actions
+
+| `action` | Parameters | Effect |
+|---|---|---|
+| `shutdown` | `confirm:true`, `seconds` (1..300, default 20) | Shuts Windows down with a countdown. |
+| `restart` | `confirm:true`, `seconds` (1..300) | Restarts Windows with a countdown. |
+| `sleep` | `confirm:true` | Puts the machine to sleep. |
+| `cancel_shutdown` | — | Cancels a pending shutdown/restart. |
+| `lock` | — | Locks the session. |
+| `sign_out` | `confirm:true` | Signs out of Windows. |
+| `media` | `key`: `play_pause`, `next`, `previous`, `volume_up`, `volume_down`, `mute` | Media keys. |
+| `open_url` | `url` http/https allowed by `allowed_domains` | Opens the URL in the browser. |
+| `open_app` | `app`: `id` of an entry in `apps` in `config.json` | Launches the configured app. |
+| `screenshot` | `monitor`, `width` | Base64 screenshot inside the JSON (`png_base64`, max 1600 px wide). |
+| `move_mouse` | `dx`, `dy` (-3000..3000) | Moves the cursor relative to its position. |
+| `scroll` | `dy` (-2000..2000) | Vertical wheel: `dy>0` up, `dy<0` down (1 unit = one notch). |
+| `click` | `button`: `left`, `right` | Mouse click (press and release). |
+| `mouse_down` | `button`: `left`, `right` | Presses the button and holds it (start of a drag). |
+| `mouse_up` | `button`: `left`, `right` | Releases the button (end of a drag). |
+| `move_mouse_at` | `monitor` (1..n), `nx`, `ny` (0..1) | Moves the cursor to an absolute position on the monitor (used by the Mirror tab). |
+| `click_at` | `monitor`, `nx`, `ny`, `button` | Moves and clicks at that absolute position. |
+| `mouse_down_at` | `monitor`, `nx`, `ny`, `button` | Moves and presses at that position (start of a drag). |
+| `mouse_up_at` | `monitor`, `nx`, `ny`, `button` | Moves and releases at that position (end of a drag). |
+| `key` | `key`: `enter`, `tab`, `escape`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `f1`..`f12` | Presses a special key (Mirror keyboard). |
+| `type_text` | `text` (max 500 characters) | Types the text. |
+
+To drag: `mouse_down`, several `move_mouse` calls and `mouse_up` with the same button; the Mirror tab
+uses the `_at` variants with `monitor`, `nx` and `ny`.
+
+Per-IP limits: `requests_per_minute` (default 600) for general requests, 6000/min for pointer actions
+(`move_mouse`, `scroll`, `click`, `mouse_down`, `mouse_up` and the `*_at` variants), which do not spend
+the general quota, and 3600/min for `/api/stream`. Past the limit the server answers 429.
+
+Actions that shut down, restart, sleep, lock or sign out return `403` while `safe_mode` is active. With
+`MANDO_DRY_RUN=1` nothing real is executed.
+
+Example:
+
+```powershell
+$t = (Get-Content .\config.json -Raw | ConvertFrom-Json).token
+Invoke-RestMethod "http://127.0.0.1:8765/api/status?t=$t" | Format-List
+Invoke-RestMethod -Method Post "http://127.0.0.1:8765/api/action?t=$t" `
+  -ContentType 'application/json' -Body '{"action":"media","key":"play_pause"}'
+```
+
+A Mirror frame (what the Mirror tab requests in a loop):
+
+```powershell
+Invoke-WebRequest "http://127.0.0.1:8765/api/stream?t=$t&width=1280&quality=70" -OutFile frame.jpg
+```
+
+An absolute click at 50% of monitor 1:
+
+```powershell
+Invoke-RestMethod -Method Post "http://127.0.0.1:8765/api/action?t=$t" `
+  -ContentType 'application/json' -Body '{"action":"click_at","monitor":1,"nx":0.5,"ny":0.5,"button":"left"}'
+```
+
+The QR code as SVG, to open it in the browser:
+
+```
+http://127.0.0.1:8765/api/qr?t=TOKEN
+```
+
+## Project layout
+
+```
+mando/
+  server.py            HTTP backend + API
+  qr.py                QR generator (pure Python, no dependencies)
+  config.example.json  template with every field (placeholder token, no real secrets)
+  config.json          your settings and token (git-ignored, created on first run)
+  static/              web UI (index.html, app.css, app.js, manifest, icon)
+  tests/test_server.py tests
+  start.bat            manual start with console (and browser)
+  install-task.ps1     logon autostart via a user scheduled task
+  mando.log            audit log (created at startup)
+  CONTRACT.md          API contract v1.3
+  docs/REMOTE-ACCESS.md
+  docs/REMOTE-POWER-ON.md
+  screenshots/         UI screenshots
+```
