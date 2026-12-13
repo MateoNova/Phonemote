@@ -49,20 +49,14 @@ if errorlevel 1 (
     exit /b 1
 )
 
-REM -- Browser shortcut ---------------------------------------------------
-REM  The browser opens only if this window stays open (Ctrl+C to stop).
-REM  Pass --no-pause to run it in the background without opening anything.
+REM -- Port for the console header --------------------------------------
+REM  The server creates config.json on the first run; if it is missing or
+REM  unreadable, the default port is shown.
 set "PAUSE=1"
 if /i "%~1"=="--no-pause" set "PAUSE=0"
 
-REM  Read port and token from config.json. The server creates that file on
-REM  the first run; if it is missing or unreadable, the defaults are used.
 set "PORT=8765"
-set "TOKEN="
-if "%PAUSE%"=="1" (
-    for /f "usebackq delims=" %%P in (`py -3.12 -c "import json;print(json.load(open('config.json',encoding='utf-8')).get('port',8765))" 2^>nul`) do set "PORT=%%P"
-    for /f "usebackq delims=" %%T in (`py -3.12 -c "import json;print(json.load(open('config.json',encoding='utf-8')).get('token',''))" 2^>nul`) do set "TOKEN=%%T"
-)
+for /f "usebackq delims=" %%P in (`py -3.12 -c "import json;print(json.load(open('config.json',encoding='utf-8')).get('port',8765))" 2^>nul`) do set "PORT=%%P"
 
 echo.
 echo   ============================================================
@@ -72,21 +66,15 @@ echo   ============================================================
 echo.
 echo   Folder:      %~dp0
 echo   Local URL:   http://127.0.0.1:%PORT%
-if defined TOKEN echo   Token:       %TOKEN%
 echo.
-echo   From the phone, open the address printed by the server below
-echo   (something like http://192.168.x.x:%PORT%/?t=...).
+echo   From the phone, scan the QR code printed below with the camera,
+echo   or open the address the server prints (something like
+echo   http://192.168.x.x:%PORT%/?t=...).
 echo   It must be on the SAME Wi-Fi network as this PC.
 echo.
 echo   If the phone does not connect, check the Windows firewall:
 echo   the first time, allow Python in the private network.
 echo.
-
-REM -- Open the browser after 2 seconds (server starting up) --------------
-if "%PAUSE%"=="1" (
-    echo   Opening the browser in 2 seconds...
-    start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 2; Start-Process 'http://127.0.0.1:%PORT%/?t=%TOKEN%'"
-)
 
 echo   Starting the server (press Ctrl+C to stop it)...
 echo.

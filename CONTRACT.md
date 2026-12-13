@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.4
+# Phonemote HTTP API — v1.5
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -14,6 +14,8 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 - Listens on `0.0.0.0:8765` by default (`host`, `port` in the config).
 - Optional auto-start: per-user scheduled task (`install-task.ps1`), no admin.
 - Command line: `--config PATH`, `--host`, `--port`, `--dry-run`.
+- On startup the console prints the access URL and an ASCII QR code. No browser is
+  opened automatically: the phone scans the QR (or opens the printed link).
 
 ## Authentication
 
@@ -26,7 +28,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.4"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.5"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -46,7 +48,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.4",
+  "ok": true, "version": "1.5",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
