@@ -1,30 +1,50 @@
 # Phonemote — control your Windows PC from your phone
 
+[![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
+[![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
+[![API v1.3](https://img.shields.io/badge/API-v1.3-6A5ACD?style=flat-square)](CONTRACT.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow?style=flat-square)](LICENSE)
+
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
 interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, drive
 the mouse with your finger on a touchpad, and **see the PC screen live** (Mirror tab) to tap exactly
-where you want. Everything stays on your local network (or goes through a private tunnel). This
-documentation covers API version **1.3**.
+where you want. Nothing to install on the phone — just open the link. Everything stays on your local
+network (or goes through a private tunnel). This documentation covers API version **1.3**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
-## What it does
+## Table of contents
 
-- Machine status: hostname, user, IP and SSID, power/battery, open windows, monitors, time and uptime.
-- Power: shut down, restart, sleep, cancel a pending shutdown, lock, sign out.
-- Media: play/pause, next, previous, volume up/down, mute.
-- Apps and URLs: open an allowed URL or an app defined in `config.json` (Chrome, Edge, Firefox,
-  VS Code, File Explorer, Notepad and Calculator ship by default).
-- Mouse: touchpad on the Screen tab (move, left/right click, scroll, drag and drop), click buttons and
-  an optional air mode driven by the phone's gyroscope (experimental).
-- Mirror: the PC screen live on the Mirror tab, with tap-to-click at the exact spot, double tap,
-  long-press to drag, two-finger zoom and a floating keyboard to type on the PC.
-- Easy access: on startup the console prints the phone URL and a QR code; the web UI opened from the
-  PC shows a "Connect from your phone" card with the same QR code and a button to copy the link.
-- Token auth, a 600 requests/minute per-IP limit (6000/min for pointer actions, 3600/min for mirror
-  frames) and an audit trail in `mando.log`.
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Using the web app](#using-the-web-app)
+- [Your phone as a remote](#your-phone-as-a-remote)
+- [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone)
+- [Configuration (`config.json`)](#configuration-configjson)
+- [Security](#security)
+- [Automatic startup (optional)](#automatic-startup-optional)
+- [Troubleshooting](#troubleshooting)
+- [API reference](#api-reference)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [License](#license)
 
-## What it doesn't do
+## Features
+
+| Area | What you get |
+|---|---|
+| **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
+| **Media** | Play/pause, next, previous, volume up/down and mute, sent as standard media keys to the active window. |
+| **Touchpad** | Relative mouse on a large pad: move, left/right click, scroll, drag and drop, plus an optional experimental air mode driven by the phone's gyroscope. |
+| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
+| **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
+| **Access** | Token authentication, QR code in the console and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
+| **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
+
+**What it doesn't do:**
 
 - It does not power the PC on from off. With the PC off there is no server; you need a smart plug,
   Ethernet Wake-on-LAN, or to leave the PC on. See
@@ -38,21 +58,34 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 - It does not need administrator rights: it runs on Python 3.12 and its standard library. Pillow is
   optional: if installed, the Mirror tab is much smoother (see [Smoothness tips](#smoothness-tips)).
 
+## Screenshots
+
+| Screen | Image |
+|---|---|
+| Power tab | ![Power tab](screenshots/phone-power.png) |
+| Media tab | ![Media tab](screenshots/phone-media.png) |
+| Screen tab (touchpad) | ![Screen tab](screenshots/phone-screen.png) |
+| Apps tab | ![Apps tab](screenshots/phone-apps.png) |
+| Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
+| Mirror keyboard | ![Mirror keyboard](screenshots/phone-mirror-keyboard.png) |
+| Access QR code | ![Access QR code](screenshots/phone-qr.png) |
+| Screen tab on a small phone (320 px) | ![Small screen](screenshots/phone-screen-small.png) |
+
 ## Requirements
 
-- Windows 10/11.
-- Python 3.12 installed (`py -3.12 -V` must respond). If you don't have it:
-  `winget install Python.Python.3.12` or download it from python.org.
-- PC and phone on the same Wi-Fi/LAN (for local use).
-- TCP port 8765 free.
-- Optional: Pillow, only to make the Mirror tab smooth (`py -3.12 -m pip install pillow`). Everything
-  works without it, but frames are heavy PNGs and slower.
+| Requirement | Notes |
+|---|---|
+| Windows 10/11 | The server uses Windows APIs for power actions, media keys, mouse, keyboard and screen capture. |
+| Python 3.12 | `py -3.12 -V` must respond. If you don't have it: `winget install Python.Python.3.12` or download it from [python.org](https://www.python.org/downloads/). |
+| Same Wi-Fi/LAN | The phone and the PC must be on the same network for local use. |
+| Free TCP port | `8765` by default; change it in `config.json` if it is taken. |
+| Optional: Pillow | `py -3.12 -m pip install pillow` — only to make the Mirror tab smooth. Everything works without it, but frames are heavy PNGs and slower. |
 
 ## Quick start
 
-1. Start the server. The easiest way is to double-click [`start.bat`](start.bat): it reads `port` and
-   `token` from `config.json`, opens a console with the log and opens the PC browser at the phone link
-   so you see the QR code right away. Or start it by hand in a console:
+1. **Start the server.** The easiest way is to double-click [`start.bat`](start.bat): it reads `port`
+   and `token` from `config.json`, opens a console with the log and opens the PC browser at the phone
+   link so you see the QR code right away. Or start it by hand in a console:
 
    ```powershell
    cd C:\Users\YOUR_USER\phonemote
@@ -61,25 +94,25 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
    On first run a `config.json` is created with a random token.
 
-2. The console prints the **phone URL** (`http://IP:8765/?t=TOKEN`) and an **ASCII QR code**. Point
-   your phone camera at the QR code: it opens Phonemote directly. The phone must be on the same Wi-Fi as
-   the PC.
+2. **Scan the QR code.** The console prints the **phone URL** (`http://IP:8765/?t=TOKEN`) and an
+   **ASCII QR code**. Point your phone camera at it and the app opens directly. The phone must be on
+   the same Wi-Fi as the PC.
 
-3. If you would rather not scan the console: open `http://127.0.0.1:8765/?t=TOKEN` in the PC browser.
-   A **"Connect from your phone"** card appears at the top with the same QR code and a **Copy link**
+3. **Or use the PC card.** Open `http://127.0.0.1:8765/?t=TOKEN` in the PC browser: a
+   **"Connect from your phone"** card appears at the top with the same QR code and a **Copy link**
    button so you can send it by hand (messaging, notes, etc.).
 
-4. The classic link still works: `http://192.168.1.100:8765/?t=TOKEN`. The UI stores the token in the
-   browser and cleans the URL, so afterwards you can open `http://192.168.1.100:8765/` without a
+4. **The classic link** still works: `http://192.168.1.100:8765/?t=TOKEN`. The UI stores the token in
+   the browser and cleans the URL, so afterwards you can open `http://192.168.1.100:8765/` without a
    token in the address bar. To print the token in PowerShell:
 
    ```powershell
    (Get-Content .\config.json -Raw | ConvertFrom-Json).token
    ```
 
-5. The scheduled task (see [Automatic startup](#automatic-startup-optional)) runs `start.bat` with
-   `--no-pause` and does not open a browser. On first run, when `config.json` does not exist yet, the
-   `.bat` has no token yet: use the console QR code.
+5. **Automatic startup.** The scheduled task (see [Automatic startup](#automatic-startup-optional))
+   runs `start.bat` with `--no-pause` and does not open a browser. On first run, when `config.json`
+   does not exist yet, the `.bat` has no token yet: use the console QR code.
 
 If the PC changes IP, the link changes. Pin the IP with a DHCP reservation on the router (see
 [Troubleshooting](#troubleshooting)). If you use a tunnel, the QR link is configured with
@@ -97,7 +130,11 @@ on that browser. If you open that screen from the PC itself, it also shows the p
 | `MANDO_PUBLIC_URL` | Overrides `public_url` from `config.json` for that run. |
 | `MANDO_DRY_RUN=1` | Runs no real actions: answers `[dry-run] <action>`. Handy for testing. |
 
-## Basic usage
+> [!NOTE]
+> The `MANDO_*` names are kept for backward compatibility with earlier releases; they configure
+> Phonemote all the same.
+
+## Using the web app
 
 The UI is organized into five tabs:
 
@@ -114,19 +151,6 @@ The UI is organized into five tabs:
 
 The header shows the machine name, the user and whether there is a connection to the PC. A banner at
 the top appears while `safe_mode` is active.
-
-## Screenshots
-
-| Screen | Image |
-|---|---|
-| Power tab | ![Power tab](screenshots/phone-power.png) |
-| Media tab | ![Media tab](screenshots/phone-media.png) |
-| Screen tab (touchpad) | ![Screen tab](screenshots/phone-screen.png) |
-| Apps tab | ![Apps tab](screenshots/phone-apps.png) |
-| Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
-| Mirror keyboard | ![Mirror keyboard](screenshots/phone-mirror-keyboard.png) |
-| Access QR code | ![Access QR code](screenshots/phone-qr.png) |
-| Screen tab on a small phone (320 px) | ![Small screen](screenshots/phone-screen-small.png) |
 
 ## Your phone as a remote
 
@@ -176,6 +200,11 @@ Wi-Fi, with Pillow installed, the usual result is 15-18 fps.
 The stream only runs while the Mirror tab is open: switching tabs or minimizing the app stops it, and
 no lag builds up because each frame is requested after the previous one has been painted.
 
+> [!WARNING]
+> The Mirror tab and its keyboard give full control of the PC (mouse, keystrokes and text). Use it
+> with a token and, outside your home, through a private tunnel; do not expose the port to the
+> Internet.
+
 ### Smoothness tips
 
 - **Install Pillow**: `py -3.12 -m pip install pillow`. With Pillow every frame is JPEG; without it the
@@ -187,10 +216,6 @@ no lag builds up because each frame is requested after the previous one has been
   `stream_quality`).
 - **Limits**: 3600 mirror frames/minute per IP, one monitor at a time, and the stream only runs with
   the tab open. Past the limit the server answers 429.
-
-> **Warning:** the Mirror tab and its keyboard give full control of the PC (mouse, keystrokes and
-> text). Use it with a token and, outside your home, through a private tunnel; do not expose the port
-> to the Internet.
 
 ## Configuration (`config.json`)
 
@@ -220,9 +245,10 @@ Changing `token` invalidates the saved token on phones: open the `?t=...` link a
 
 ## Security
 
-> **Warning:** the token gives full control of the PC: mouse, keyboard, screenshots and the live
-> Mirror tab. Anyone with the token who can reach the port can control it. Treat the token like a
-> master password; the QR code contains that token.
+> [!WARNING]
+> The token gives full control of the PC: mouse, keyboard, screenshots and the live Mirror tab.
+> Anyone with the token who can reach the port can control it. Treat the token like a master
+> password; the QR code contains that token.
 
 - **Token**: without a valid token the API answers 401 (except `GET /api/health`). It is compared in
   constant time. Do not paste it on public sites or share it. `config.json` contains the token: do not
@@ -262,9 +288,10 @@ To start it right away without signing out and back in:
 powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -StartNow
 ```
 
-Checks: `Get-ScheduledTask -TaskName Phonemote`; history in Event Viewer → Applications and Services Logs
-→ Microsoft → Windows → TaskScheduler. The server starts when the user logs on; if the PC reboots and
-nobody logs in, it does not start. The task uses `--no-pause`, so it does not open a browser.
+Checks: `Get-ScheduledTask -TaskName Phonemote`; history in Event Viewer → Applications and Services
+Logs → Microsoft → Windows → TaskScheduler. The server starts when the user logs on; if the PC
+reboots and nobody logs in, it does not start. The task uses `--no-pause`, so it does not open a
+browser.
 
 You can also double-click [`start.bat`](start.bat) to start it by hand with a visible console and a
 browser opened at the phone link.
@@ -307,6 +334,7 @@ link.
 full public URL (including `?t=TOKEN`) and restart the server.
 
 **The phone does not connect.**
+
 1. Is it on the same Wi-Fi? Some routers isolate clients (AP isolation) and block PC↔phone traffic.
 2. Try from the PC itself: `Invoke-RestMethod http://127.0.0.1:8765/api/health`.
 3. Are you using the right IP? Check that it is not `127.0.0.1` or a VPN adapter.
@@ -334,7 +362,7 @@ tunnel (Tailscale goes direct, Cloudflare/ngrok add a hop) and that the PC is no
 **The server does not start.** Run `py -3.12 server.py` in a console to see the real error, and check
 `mando.log`.
 
-## API
+## API reference
 
 Authentication: header `X-Token: TOKEN` or query `?t=TOKEN`. Without a valid token: `401`.
 Errors: `400` bad request, `401` token, `403` safe mode, `429` rate limit, `500` internal error (never
@@ -391,7 +419,7 @@ the general quota, and 3600/min for `/api/stream`. Past the limit the server ans
 Actions that shut down, restart, sleep, lock or sign out return `403` while `safe_mode` is active. With
 `MANDO_DRY_RUN=1` nothing real is executed.
 
-Example:
+**Example:**
 
 ```powershell
 $t = (Get-Content .\config.json -Raw | ConvertFrom-Json).token
@@ -437,3 +465,27 @@ phonemote/
   docs/REMOTE-POWER-ON.md
   screenshots/         UI screenshots
 ```
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`CONTRACT.md`](CONTRACT.md) | Full API contract: endpoints, parameters, validation, response shapes and error codes. |
+| [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) | Reaching the PC from outside your home: Tailscale, Cloudflare Tunnel, ngrok, firewall and security. |
+| [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md) | What is and isn't possible for turning the PC on remotely, and the alternatives (smart plug, Wake-on-LAN). |
+
+## Contributing
+
+Issues and pull requests are welcome. Keep the project dependency-free (Python standard library only;
+Pillow stays optional) and run the test suite before sending a change:
+
+```powershell
+py -3.12 -m unittest discover -s tests
+```
+
+## License
+
+[MIT](LICENSE) © 2026 MateoNova
+
+Phonemote is a personal project for your own machines. Use it only on hardware you own or are allowed
+to control, and keep the token private.
