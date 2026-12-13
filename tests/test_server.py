@@ -165,6 +165,33 @@ class TestHttp(unittest.TestCase):
             self.assertGreater(monitor["width"], 0)
             self.assertGreater(monitor["height"], 0)
 
+    def test_status_cursor_structure(self):
+        _, data = self.s.get_json("/api/status")
+        self.assertIsInstance(data["cursor"], dict)
+        for key in ("x", "y"):
+            self.assertIn(key, data["cursor"])
+            self.assertIsInstance(data["cursor"][key], int)
+
+    def test_dry_run_cursor_tracks_moves(self):
+        _, data = self.s.get_json("/api/status")
+        if not data["monitors"]:
+            self.skipTest("no monitors")
+        status, _ = self.s.action("move_mouse_at", monitor=1, nx=0.5, ny=0.5)
+        self.assertEqual(status, 200)
+        _, data = self.s.get_json("/api/status")
+        monitor = data["monitors"][0]
+        center_x = monitor["x"] + (monitor["width"] - 1) / 2
+        center_y = monitor["y"] + (monitor["height"] - 1) / 2
+        self.assertAlmostEqual(data["cursor"]["x"], center_x, delta=2)
+        self.assertAlmostEqual(data["cursor"]["y"], center_y, delta=2)
+        before = dict(data["cursor"])
+        status, _ = self.s.action("move_mouse", dx=100, dy=50)
+        self.assertEqual(status, 200)
+        _, data = self.s.get_json("/api/status")
+        self.assertEqual(data["cursor"]["x"], before["x"] + 100)
+        self.assertEqual(data["cursor"]["y"], before["y"] + 50)
+
+
     # -- basic actions ------------------------------------------------------
     def test_media(self):
         status, data = self.s.action("media", key="play_pause")

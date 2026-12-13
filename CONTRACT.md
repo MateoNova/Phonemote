@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.5
+# Phonemote HTTP API — v1.7
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -28,7 +28,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.5"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.7"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -48,7 +48,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.5",
+  "ok": true, "version": "1.7",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -59,6 +59,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
     {"index": 1, "primary": true, "x": 0, "y": 0, "width": 2560, "height": 1440},
     {"index": 2, "primary": false, "x": 2560, "y": 0, "width": 1920, "height": 1080}
   ],
+  "cursor": {"x": 1800, "y": 640},
   "security": {"safe_mode": false, "shutdown_pending": true, "seconds_left": 12},
   "actions": ["shutdown","restart","sleep","cancel_shutdown","lock","sign_out",
               "media","open_url","open_app","screenshot","move_mouse","scroll",
@@ -69,7 +70,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 ```
 
 Unknown fields → `null` (never an exception). `windows` holds at most 12 non-empty
-unique titles. `monitors` is always a list sorted by `index` (1..n); with no monitor information (non-Windows or an enumeration error) it is `[]`. `shutdown_pending` reflects a pending `shutdown /a`: the server keeps its own
+unique titles. `monitors` is always a list sorted by `index` (1..n); with no monitor information (non-Windows or an enumeration error) it is `[]`. `cursor` is the mouse position in virtual-desktop pixels (the phone uses it to draw its cursor map); in dry-run mode the server keeps a virtual cursor and updates it from `move_mouse`/`move_mouse_at`/`click_at`/`mouse_down_at`/`mouse_up_at`. `shutdown_pending` reflects a pending `shutdown /a`: the server keeps its own
 pending state when it launches a shutdown.
 
 ## POST /api/action

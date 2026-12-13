@@ -39,7 +39,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.5"
+VERSION = "1.7"
 IS_WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
@@ -134,6 +134,11 @@ def now_iso() -> str:
 
 def is_dry_run() -> bool:
     return os.environ.get("MANDO_DRY_RUN", "").strip() in ("1", "true", "yes")
+
+
+# Virtual cursor used in dry-run so /api/status still reports a position and the
+# phone can draw its cursor map without touching a real desktop.
+_DRY_CURSOR = {"x": 0, "y": 0}
 
 
 def local_ip() -> str:
@@ -408,6 +413,7 @@ def full_status(cfg: dict, power_state: "PowerState") -> dict:
         "network": {"ip": local_ip(), "ssid": wifi_ssid(), "online": has_internet()},
         "windows": _enumerate_windows(),
         "monitors": monitor_regions(),
+        "cursor": read_cursor(),
         "security": {
             "safe_mode": bool(cfg.get("safe_mode")),
             "shutdown_pending": power_state.pending is not None,
@@ -515,6 +521,15 @@ if IS_WINDOWS:
             raise OSError("could not read the cursor position")
         _move_cursor_abs(point.x + dx, point.y + dy)
 
+    def read_cursor() -> dict:
+        """Cursor position in virtual-screen pixels (dry-run tracks it in memory)."""
+        if is_dry_run():
+            return {"x": int(_DRY_CURSOR["x"]), "y": int(_DRY_CURSOR["y"])}
+        point = wintypes.POINT()
+        if not _user32.GetCursorPos(ctypes.byref(point)):
+            raise OSError("could not read the cursor position")
+        return {"x": int(point.x), "y": int(point.y)}
+
     def _type_text(text: str) -> None:
         for character in text:
             code = ord(character)
@@ -539,6 +554,9 @@ else:  # pragma: no cover - the project is Windows-only
 
     def _move_cursor_relative(dx: int, dy: int) -> None:
         raise OSError("Windows only")
+
+    def read_cursor() -> dict:
+        return {"x": int(_DRY_CURSOR["x"]), "y": int(_DRY_CURSOR["y"])}
 
     def _type_text(text: str) -> None:
         raise OSError("Windows only")
@@ -632,6 +650,19 @@ def _monitor_region(monitor: int) -> tuple[int, int, int, int]:
         raise ActionError(f"monitor does not exist (there are {len(monitors)})")
     m = monitors[monitor - 1]
     return m["x"], m["y"], m["width"], m["height"]
+
+
+def _clamp_dry_cursor() -> None:
+    """Keep the dry-run cursor inside the union of the monitors."""
+    monitors = monitor_regions()
+    if not monitors:
+        return
+    left = min(m["x"] for m in monitors)
+    top = min(m["y"] for m in monitors)
+    right = max(m["x"] + m["width"] for m in monitors)
+    bottom = max(m["y"] + m["height"] for m in monitors)
+    _DRY_CURSOR["x"] = min(max(_DRY_CURSOR["x"], left), right - 1)
+    _DRY_CURSOR["y"] = min(max(_DRY_CURSOR["y"], top), bottom - 1)
 
 
 # ---------------------------------------------------------------------------
@@ -1052,6 +1083,9 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
         dx = _int_clamped(data.get("dx"), -3000, 3000, 0)
         dy = _int_clamped(data.get("dy"), -3000, 3000, 0)
         if is_dry_run():
+            _DRY_CURSOR["x"] += dx
+            _DRY_CURSOR["y"] += dy
+            _clamp_dry_cursor()
             return {"message": f"[dry-run] mouse {dx},{dy}"}
         _move_cursor_relative(dx, dy)
         return {"message": f"mouse moved {dx},{dy}"}
@@ -1100,6 +1134,7 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
         if button not in MOUSE_BUTTONS:
             raise ActionError("invalid button")
         if is_dry_run():
+            _DRY_CURSOR["x"], _DRY_CURSOR["y"] = x, y
             return {"message": f"[dry-run] {action} {button} at {x},{y}"}
         _move_cursor_abs(x, y)
         if action != "move_mouse_at":
