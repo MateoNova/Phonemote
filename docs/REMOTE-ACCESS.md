@@ -51,9 +51,10 @@ normal use, far less than the Mirror tab.
   Settings), tap to left click, press and hold and then drag to drag and drop (it sends
   `mouse_down`/`mouse_up` around the movement), drag two fingers vertically to scroll, two-finger tap
   to right-click. The labelled mouse row sends `click` with `button` set to `left`, `middle` or
-  `right`; the vertical rocker taps one wheel step and, while you hold it, keeps scrolling
-  continuously through the server-side `scroll_start`/`scroll_stop` loop at the speed set by
-  **Scroll speed**.
+  `right`; the vertical scroll bar beside them sends one `scroll` notch on a quick tap and, while you
+  drag its thumb away from the middle, keeps scrolling continuously through the server-side
+  `scroll_start`/`scroll_stop` loop (the further from the middle, the faster, scaled by
+  **Scroll speed**).
 - **🎯 Precision**: the chip under the pad slows the pointer to the **Precision speed** set in
   Settings (default 25 %) and sends the same small requests. It helps a lot over a tunnel, where every
   request carries extra round-trip time and a shaky finger is harder to correct.

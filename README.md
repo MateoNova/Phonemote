@@ -3,16 +3,16 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.10](https://img.shields.io/badge/API-v1.10-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.11](https://img.shields.io/badge/API-v1.11-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
 interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, move
-the mouse with a laptop-style touchpad, click with emoji buttons and hold the scroll rocker for
-smooth, continuous scrolling (like dragging the browser scrollbar), and **see the PC screen live**
+the mouse with a laptop-style touchpad, click with emoji buttons and drag the scroll bar for smooth,
+continuous scrolling (like dragging the browser scrollbar), and **see the PC screen live**
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 Everything stays on your local network (or goes through a private tunnel). This documentation covers
-API version **1.10**.
+API version **1.11**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -41,7 +41,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Area | What you get |
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
-| **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer, and the cursor map under the pad is interactive: tap or drag it to jump the pointer to that exact spot. Three labelled emoji buttons: 👆 Left, 🖱️ Middle, 👆👆 Right. Hold ▲ Scroll up / ▼ Scroll down for smooth, continuous scrolling; a quick tap scrolls one step, and **Scroll speed** (Slow/Standard/Fast) lives in Settings. A media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel, and the top bar is hidden on this tab to give the touchpad more room. |
+| **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer, and the cursor map under the pad is interactive: tap or drag it to jump the pointer to that exact spot. Three labelled emoji buttons: 👆 Left, 🖱️ Middle, 👆👆 Right. Drag the vertical scroll bar beside them for smooth, continuous scrolling: the further from the middle, the faster; release to stop, and a quick tap above or below the middle scrolls one step. **Scroll speed** (Slow/Standard/Fast) lives in Settings. A media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel, and the top bar is hidden on this tab to give the touchpad more room. |
 | **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
@@ -67,7 +67,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Screen | Image |
 |---|---|
 | Power tab | ![Power tab](screenshots/phone-power.png) |
-| Remote tab (touchpad, interactive cursor map and TV-style buttons) | ![Remote tab](screenshots/phone-remote.png) |
+| Remote tab (touchpad, interactive cursor map, mouse buttons and vertical scroll bar) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
 | Settings tab | ![Settings tab](screenshots/phone-settings.png) |
 | Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
@@ -151,8 +151,9 @@ The UI is organized into five tabs:
 - **Remote**: a laptop-style touchpad that moves the cursor relative to your finger (drag, tap to
   click, press and hold to drag, two fingers to scroll, two-finger tap for right-click), a 🎯 Precision
   chip for fine placement, and an interactive cursor map: tap or drag it to jump the pointer to that
-  spot. Below it, the TV-remote-style deck: 👆 Left, 🖱️ Middle and 👆👆 Right buttons, a vertical
-  ▲ Scroll up / ▼ Scroll down rocker (hold to scroll continuously), and a media and volume cluster
+  spot. Below it, the TV-remote-style deck: 👆 Left, 🖱️ Middle and 👆👆 Right buttons, a vertical scroll
+  bar beside them (drag to scroll continuously, the further from the middle the faster), and a media
+  and volume cluster
   (⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute). The **Air mode and help**
   panel is collapsed at the bottom. Details in [Your phone as a remote](#your-phone-as-a-remote).
 - **Mirror**: the PC screen live, with absolute tap and a floating keyboard. Details in
@@ -193,11 +194,12 @@ The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
 - **Mouse buttons**: 👆 **Left**, 🖱️ **Middle** and 👆👆 **Right** click at the cursor's position.
   There is no separate double-click button; the API action `double_click` still exists for scripts and
   integrations. Every button has an English tooltip and screen-reader label.
-- **Scroll rocker**: the vertical ▲ **Scroll up** / ▼ **Scroll down** rocker under the mouse row
-  scrolls the active window. Hold it for about 140 ms and the server starts a smooth wheel loop at
-  60 Hz that keeps scrolling until you release, so long pages glide by like dragging the browser
-  scrollbar. A quick tap (under 140 ms) still sends exactly one wheel step. **Scroll speed** in
-  [Settings](#settings) scales the loop: Slow, Standard or Fast (default Standard).
+- **Scroll bar**: the vertical bar on the right of the button deck scrolls the active window like a
+  real scrollbar. Drag its thumb up or down and the PC keeps scrolling while you hold; the further you
+  drag from the middle, the faster it goes (a dead zone around the middle does nothing). Release to
+  stop and the thumb springs back to the centre. A quick tap above the middle scrolls up one wheel
+  step, below the middle scrolls down one step. **Scroll speed** in [Settings](#settings) multiplies
+  the bar's speed: Slow, Standard or Fast (default Standard).
 - **Media and volume**: ⏮ **Previous**, ⏯ **Play or pause**, ⏭ **Next**; 🔊 **Volume up**,
   🔉 **Volume down**, 🔇 **Mute**. They are sent as standard media keys to the PC's active window.
 - **Keyboard**: the **⌨ Keyboard** pill in the bottom row of the remote opens the on-screen keyboard
@@ -214,8 +216,10 @@ The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
 
 Under the hood the touchpad sends `move_mouse` (and `scroll` with two fingers); a press-and-hold drag
 sends `mouse_down` before the movement and `mouse_up` after it. The mouse buttons send `click` with
-`button` set to `left`, `middle` or `right`, the rocker sends `scroll_start` with a speed while you hold
-it and `scroll_stop` on release (a quick tap sends a single `scroll`), the cursor map sends
+`button` set to `left`, `middle` or `right`. While you drag the scroll bar it sends throttled
+`scroll_start` requests (at most one every 60 ms; the server restarts its 60 Hz wheel loop when the
+speed changes), and it sends `scroll_stop` on release, when the thumb enters the dead zone, or when
+the tab changes or the keyboard opens; a quick tap sends a single `scroll` notch. The cursor map sends
 `move_mouse_at`, and the media buttons send `media`. Requests are batched per animation frame, so the
 cursor does not build up lag.
 
@@ -274,7 +278,7 @@ changes restart the live stream.
 |---|---|---|
 | **Touchpad** | **Pointer speed** (0.5×-8.0×, default 2.0×) | How far the cursor moves for each pixel of finger movement. 1× follows the finger; higher values cover the whole screen with a shorter drag, up to 8× for reaching the far corners in one swipe. |
 | | **Precision speed** (10-100 %, default 25 %) | Speed multiplier used while the 🎯 Precision chip on the Remote tab is on. Lower is slower and easier for fine placement. |
-| | **Scroll speed** (Slow/Standard/Fast = server speed 2/5/8, default Standard) | How fast the ▲/▼ scroll rocker scrolls while you hold it: it scales the server's continuous 60 Hz wheel loop. |
+| | **Scroll speed** (Slow/Standard/Fast = 0.5×/1×/1.5× of the bar's own speed, default Standard) | Multiplies the scroll speed the bar requests from the server; the result is clamped to 1-10. Slow halves it and Fast makes it 1.5×, Standard leaves the bar's own speed unchanged. |
 | **Mirror** | **Image quality** (Low/Medium/High = 50/70/85, default Medium) | JPEG quality of each stream frame. |
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
@@ -447,8 +451,8 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.10"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, available actions and `version` (`1.10`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.11"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, available actions and `version` (`1.11`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
@@ -538,7 +542,7 @@ phonemote/
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.10
+  CONTRACT.md          API contract v1.11
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   screenshots/         UI screenshots
