@@ -33,7 +33,8 @@ Write-Host "==> Building phonemote.exe" -ForegroundColor Cyan
 if (Test-Path build) { Remove-Item build -Recurse -Force }
 $code = Invoke-Native {
     py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote `
-        --icon "assets\icon.ico" --add-data "static;static" server.py
+        --icon "assets\icon.ico" --add-data "static;static" --add-data "assets\icon-256.png;assets" `
+        --hidden-import gui server.py
 }
 if ($code -ne 0) { throw "PyInstaller failed ($code)" }
 

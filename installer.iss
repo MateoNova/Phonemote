@@ -5,7 +5,7 @@
 ; value below. Keep it in sync with VERSION in server.py.
 
 #ifndef AppVersion
-  #define AppVersion "1.13"
+  #define AppVersion "1.15"
 #endif
 
 #define AppName "Phonemote"
@@ -65,4 +65,4 @@ Filename: "{app}\{#AppExeName}"; Description: "Launch Phonemote (the console sho
 ; you want a fresh token.
 
 [Messages]
-WelcomeLabel2=This will install [name/ver] on your computer.%n%nPhonemote lets your phone control this PC. It runs a small web server in the tray-less console, uses no external services and needs no Python installation.
+WelcomeLabel2=This will install [name/ver] on your computer.%n%nPhonemote lets your phone control this PC. It runs a small web server and keeps a small window with the phone link and QR code; closing the window keeps it running in the background. It uses no external services and needs no Python installation.
