@@ -1,0 +1,195 @@
+# Mando HTTP API — v1.3
+
+Project: `mando/` (Windows). Python 3.12 standard library only — the server must
+start with `py -3.12 server.py` without any `pip install`.
+
+Optional exception: if `Pillow` is installed, the Mirror stream uses JPEG (faster
+and lighter); otherwise it falls back to the built-in pure-Python PNG encoder (more
+CPU, fewer frames per second). Pillow is never required to run Mando.
+
+## Startup
+
+- `server.py` reads `config.json` (if it does not exist, it creates one with a
+  random token and default values).
+- Listens on `0.0.0.0:8765` by default (`host`, `port` in the config).
+- Optional auto-start: per-user scheduled task (`install-task.ps1`), no admin.
+- Command line: `--config PATH`, `--host`, `--port`, `--dry-run`.
+
+## Authentication
+
+- Token in `config.json` → `token` field. The `MANDO_TOKEN` environment variable
+  overrides it.
+- `public_url` (config, optional): link encoded in the QR code when the phone comes
+  through a tunnel (for example `https://my-pc.tailnet.ts.net/?t=TOKEN`). Empty
+  means `http://LAN_IP:PORT/?t=TOKEN`. The `MANDO_PUBLIC_URL` env var overrides it.
+- `GET /api/*` and `POST /api/*`: token via the `X-Token` header or the `?t=TOKEN`
+  query parameter, compared in constant time (`hmac.compare_digest`).
+- Without a valid token: HTTP 401 with
+  `{"ok": false, "error": "invalid token", "code": 401}`.
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.3"}`)
+  and the static files.
+- The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
+  `localStorage` and cleans the URL.
+- Simple per-IP rate limit: `requests_per_minute` (default 600) for normal requests,
+  6000/min for pointer actions (`move_mouse`, `scroll`, `click`, `mouse_down`,
+  `mouse_up`, `move_mouse_at`, `click_at`, `mouse_down_at`, `mouse_up_at`) because
+  the touchpad sends a lot of them. `/api/stream` has its own limit,
+  `stream_requests_per_minute` (default 3600 = 60/s). Over the limit → 429.
+
+## Static files
+
+- `GET /` → `static/index.html`. `GET /<path>` → `static/<path>` only when the
+  extension is in {.html, .js, .css, .svg, .png, .ico, .webmanifest, .json} and the
+  resolved path stays inside `static/`.
+
+## GET /api/status → 200 JSON
+
+```json
+{
+  "ok": true, "version": "1.3",
+  "machine": "DESKTOP-ABC", "user": "user",
+  "time": "2026-12-13T14:05:00+01:00",
+  "uptime_s": 123456,
+  "power": {"ac_connected": true, "battery_pct": 87, "charging": false},
+  "network": {"ip": "192.168.1.100", "ssid": "MyWiFi", "online": true},
+  "windows": ["YouTube — Google Chrome", "Visual Studio Code"],
+  "monitors": [
+    {"index": 1, "primary": true, "x": 0, "y": 0, "width": 2560, "height": 1440},
+    {"index": 2, "primary": false, "x": 2560, "y": 0, "width": 1920, "height": 1080}
+  ],
+  "security": {"safe_mode": false, "shutdown_pending": true, "seconds_left": 12},
+  "actions": ["shutdown","restart","sleep","cancel_shutdown","lock","sign_out",
+              "media","open_url","open_app","screenshot","move_mouse","scroll",
+              "click","mouse_down","mouse_up","move_mouse_at","click_at",
+              "mouse_down_at","mouse_up_at","key","type_text"],
+  "apps": [{"id": "chrome", "name": "Chrome"}]
+}
+```
+
+Unknown fields → `null` (never an exception). `windows` holds at most 12 non-empty
+unique titles. `monitors` is always a list sorted by `index` (1..n); with a single
+monitor or without Windows it is `[]` (the tile on the phone then stays on monitor
+1). `shutdown_pending` reflects a pending `shutdown /a`: the server keeps its own
+pending state when it launches a shutdown.
+
+## POST /api/action
+
+JSON body `{"action": "<name>", ...params}`. Responses:
+
+- 200 `{"ok": true, "message": "text for the user"}`
+- 400 `{"ok": false, "error": "reason", "code": 400}` (unknown action, missing
+  `confirm`, URL not allowed, ...)
+- 403 safe mode, 401 token, 429 rate limit, 500 internal error (never a traceback
+  to the client).
+
+| action | params | Windows effect (no intermediate shell, argument list) |
+|---|---|---|
+| `shutdown` | `confirm:true`, `seconds:20` (1..300) | `shutdown /s /t N /c "Remote shutdown"` |
+| `restart` | `confirm:true`, `seconds:20` | `shutdown /r /t N /c "Remote restart"` |
+| `sleep` | `confirm:true` | `rundll32.exe powrprof.dll,SetSuspendState 0,1,0` |
+| `cancel_shutdown` | — | `shutdown /a` (400 if nothing was pending) |
+| `lock` | — | `rundll32.exe user32.dll,LockWorkStation` |
+| `sign_out` | `confirm:true` | `shutdown /l` |
+| `media` | `key`: `play_pause`\|`next`\|`previous`\|`volume_up`\|`volume_down`\|`mute` | SendInput with VK 0xB3/0xB0/0xB1/0xAF/0xAE/0xAD (ctypes, no admin) |
+| `open_url` | `url` | validate http(s) and host in `allowed_domains` (if the list is empty, allow any http/https URL). `os.startfile(url)` |
+| `open_app` | `app` (id from config `apps`) | `subprocess.Popen([path, *args])` |
+| `screenshot` | `monitor` (optional), `width` (optional) | `{"ok":true,"png_base64":"..."}` (max 1600 px wide, compressed PNG) |
+| `move_mouse` | `dx`, `dy` (-3000..3000) | relative ctypes SetCursorPos |
+| `scroll` | `dy` (-2000..2000) | vertical wheel: `dy>0` scrolls up, `dy<0` scrolls down (1 unit = 1 notch = 120) |
+| `click` | `button`: `left`\|`right` | SendInput mouse (press and release) |
+| `mouse_down` | `button`: `left`\|`right` | SendInput mouse, button down (for dragging) |
+| `mouse_up` | `button`: `left`\|`right` | SendInput mouse, button up |
+| `move_mouse_at` | `monitor` (1..n), `nx`,`ny` (0..1) | moves the cursor to an absolute position in that monitor (tapping on the mirrored screen) |
+| `click_at` | `monitor`, `nx`, `ny`, `button` | moves and clicks at that absolute position |
+| `mouse_down_at` | `monitor`, `nx`, `ny`, `button` | moves and presses (drag) at that position |
+| `mouse_up_at` | `monitor`, `nx`, `ny`, `button` | moves and releases at that position |
+| `key` | `key`: `enter`\|`tab`\|`escape`\|`backspace`\|`delete`\|`left`\|`right`\|`up`\|`down`\|`home`\|`end`\|`page_up`\|`page_down`\|`f1`..`f12` | SendInput with a virtual-key code (for the Mirror keyboard) |
+| `type_text` | `text` (≤ 500 chars) | SendInput unicode per character |
+
+- `safe_mode: true` in the config → `shutdown`/`restart`/`sleep`/`sign_out`/`lock`
+  return 403.
+- `MANDO_DRY_RUN=1` → no real action; every action returns
+  `{"ok": true, "message": "[dry-run] <action>"}`. The tests use this. Reading the
+  screen (`/api/stream`, `/api/screenshot`) is real even in dry-run: looking at the
+  screen changes nothing, so the Mirror can be tested without touching the machine.
+  Also: if the process is not interactive, `sleep` falls back to `shutdown /h`.
+- Audit log in `mando.log` (simple rotation at 1 MB):
+  `ISO-time <TAB> client-IP <TAB> action <TAB> OK|ERROR <TAB> detail` (or the
+  equivalent spaced format; one line per action).
+- Never build commands by concatenating user strings. Never `shell=True`.
+
+## GET /api/stream?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] → image/jpeg or image/png
+
+A single screen frame, meant for the phone to request in a loop and see the PC
+"live" in the Mirror tab. It is not a continuous stream: the client decides the
+pace (a new request once the previous frame has been painted), so latency never
+piles up.
+
+- `monitor` (default 1): only that monitor, per `monitors` in `/api/status`; 400 if
+  the index does not exist.
+- `width` (320..1920, default `stream_width` in the config = 1280): maximum width;
+  never upscales.
+- `quality` (30..95, default `stream_quality` in the config = 70): JPEG only.
+- `format` (default `auto`): `auto` uses JPEG when Pillow is available and the
+  built-in PNG otherwise; `jpeg` forces JPEG (400 without Pillow); `png` forces PNG.
+- If the machine is not Windows or the capture fails → 500 `{"ok": false, ...}`.
+  Never a traceback to the client.
+- Headers: `Content-Type: image/jpeg` or `image/png`, `Cache-Control: no-store`,
+  `X-Monitors: n`, `X-Frame: WxH` (real frame size) and `X-Capture-Time: ms` (how
+  long the server took).
+- Measured on this machine (1920x1080 monitor → 1280x720 JPEG q70): capture + JPEG
+  ≈ 33 ms per frame, ≈ 80 KB, i.e. up to ≈ 30 fps if the client asks for it. The UI
+  requests 10–20 fps in practice or "auto" depending on how fast the phone paints.
+  Recommended UI tuning: if the phone takes more than 120 ms between frames, drop
+  to 960 px width or quality 60 automatically.
+- This request bypasses the general rate limit; it uses
+  `stream_requests_per_minute` (3600 by default).
+
+## GET /api/screenshot?t=TOKEN[&monitor=N][&width=PX] → image/png
+
+- Without `monitor` or with `monitor=all`: the full virtual desktop (all monitors
+  together).
+- `monitor=1..n`: only that monitor (per `monitors` in `/api/status`); 400 if the
+  index does not exist.
+- `width=320..1600` (default 1600): maximum PNG width. The phone requests 1280 to
+  use less data.
+- Scale: never upscales, only shrinks. Multi-monitor supported.
+- Response header `X-Monitors: n`. Cached for at most 1 s so it does not overload.
+- Implementation: ctypes GDI (`StretchBlt` HALFTONE) + own PNG encoder with zlib;
+  PowerShell + System.Drawing fallback. Must work at 1920x1080 and multi-monitor.
+
+## GET /api/qr?t=TOKEN → image/svg+xml
+
+- SVG with the QR code of the phone access link: `public_url` when configured;
+  otherwise `http://LAN_IP:PORT/?t=TOKEN` (IP of the interface with internet access,
+  a UDP probe to 8.8.8.8 that sends no traffic; falls back to the machine IP).
+- Requires a token (`X-Token` or `?t=`); 401 without one.
+- Own generator in `qr.py` (pure Python, no dependencies): byte mode, error level M
+  (L fallback when the link does not fit), versions 1–10, SVG with
+  `width/height/viewBox` and a 4-module white border.
+- At startup `server.py` prints the phone URL and the QR code in ASCII to the
+  console (if the console cannot draw it, a warning is shown and the browser QR
+  card is used instead).
+
+## Project files
+
+```
+mando/
+  server.py              # backend
+  qr.py                  # pure-Python QR generator
+  config.example.json    # sample configuration (no secrets)
+  static/index.html      # web UI
+  static/app.css         # web UI
+  static/app.js          # web UI
+  static/manifest.webmanifest
+  static/icon.svg
+  tests/test_server.py   # unit + HTTP tests
+  start.bat              # starts the server and opens the browser link
+  install-task.ps1       # optional auto-start at logon
+  README.md              # user guide
+  docs/REMOTE-ACCESS.md  # access from outside the network
+  docs/REMOTE-POWER-ON.md# remote power-on
+  screenshots/           # phone screenshots used by the README
+```
+
+The UI lives in `static/` (the server serves that folder as its static root).
