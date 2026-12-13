@@ -6,19 +6,16 @@
    X-Token header (never in the address bar). */
 
 const TOKEN_KEY = 'mando_token';
-const TOUCHPAD_HELP_KEY = 'mando_touchpad_help';       // whether the gesture help is open
+const JOYSTICK_HELP_KEY = 'mando_joystick_help';        // whether the controller help is open
 const AIR_SENSITIVITY_KEY = 'mando_air_sensitivity';    // air mode sensitivity
 const STATUS_INTERVAL = 5000;    // ms between /api/status polls
 const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
 
-// Touchpad.
-const TOUCHPAD_GAIN = 2.2;        // cursor pixels per finger pixel
+// Remote joystick.
+const JOYSTICK_DEAD_ZONE = 0.18;  // fraction of the radius that is ignored at the center
+const JOYSTICK_MAX_SPEED = 26;    // cursor pixels per frame at full deflection
 const POINTER_LIMIT = 2000;       // contract cap for dx/dy
 const MAX_POINTER_IN_FLIGHT = 3;  // unresolved mouse requests at most
-const TAP_MAX_MS = 250;           // short tap
-const MOVE_THRESHOLD = 10;        // px to tell a tap from a drag
-const HOLD_MS = 450;              // ms before drag and drop starts
-const PX_PER_WHEEL_STEP = 20;     // finger px per scroll notch
 
 // Mirror (live PC screen).
 const MIRROR_MONITOR_KEY = 'mando_mirror_monitor';
@@ -32,6 +29,9 @@ const CYCLE_UP_MS = 45;           // if there is plenty of headroom, go back up 
 const CYCLE_WINDOW = 6;           // cycles averaged to decide
 const PINCH_THRESHOLD = 12;       // px distance change to count as a pinch
 const MAX_MIRROR_SCALE = 4;       // maximum inspection zoom
+const TAP_MAX_MS = 350;           // a press shorter than this can be a tap
+const MOVE_THRESHOLD = 12;        // px movement that turns a press into a swipe
+const HOLD_MS = 380;              // long-press delay that drags the cursor
 
 // Air mode (gyroscope).
 const AIR_DEAD_ZONE = 0.4;        // ignored degrees
@@ -55,9 +55,6 @@ let toastTimer = 0;
 // a response (fire-and-forget), with a maximum of requests in flight.
 let pointerFrame = 0;             // pending requestAnimationFrame
 let pointerInFlight = 0;          // unresolved mouse requests
-let controlChain = Promise.resolve(); // internal chain for click, scroll and drag
-let controlPending = 0;           // control actions queued or in progress
-let lastPointerPromise = Promise.resolve();
 let lastPointerWarning = 0;
 
 // QR card "Connect from your phone".
@@ -65,17 +62,18 @@ let qrSignature = '';
 let lastQrAttempt = 0;
 let qrHidden = false;
 
-// Touchpad state.
-const touchpad = {
-  pointers: new Map(),
-  gesture: null,            // pending | move | drag | two_finger | ignore
-  startX: 0,
-  startY: 0,
-  startT: 0,
-  moved: false,
-  longPressTimer: 0,
-  pending: { dx: 0, dy: 0 },
-  twoFinger: { startY: 0, lastY: 0, startT: 0, moved: false, accumulated: 0 }
+// Pending pointer movement, shared by the joystick and air mode.
+const pointerPending = { dx: 0, dy: 0 };
+
+// Joystick state (Remote tab).
+const joystick = {
+  pointerId: null,           // pointer that is holding the stick
+  held: false,               // the stick is currently being dragged
+  frame: 0,                  // pending requestAnimationFrame of the stick loop
+  lastTime: 0,               // timestamp of the previous stick frame
+  radius: 1,                 // base radius in CSS px
+  nx: 0,                     // deflection in the -1..1 range
+  ny: 0
 };
 
 // Mirror state (live screen).
@@ -136,7 +134,6 @@ let airLastBeta = null;
 let airLastGamma = null;
 let airSensitivity = 1.2;
 let airNoDataTimer = 0;
-let touchpadStatusTimer = 0;
 
 /* ---------- Token storage ---------- */
 
@@ -260,10 +257,10 @@ function init() {
   el.qrHide = $('#qr-hide');
   el.tokenQrHide = $('#token-qr-hide');
 
-  el.touchpad = $('#touchpad');
-  el.touchpadHint = $('#touchpad-hint');
-  el.touchpadStatus = $('#touchpad-status');
-  el.touchpadHelp = $('#touchpad-help');
+  el.joystick = $('#joystick');
+  el.joystickKnob = $('#joystick-knob');
+  el.joystickHint = $('#joystick-hint');
+  el.joystickHelp = $('#joystick-help');
 
   el.airMode = $('#air-mode');
   el.airModeToggle = $('#air-mode-toggle');
@@ -331,9 +328,9 @@ function init() {
 
   document.addEventListener('visibilitychange', onVisibilityChange);
 
-  // Touchpad, air mode and QR card.
-  initTouchpad();
-  initTouchpadHelp();
+  // Joystick, air mode and QR card.
+  initJoystick();
+  initJoystickHelp();
   initAirMode();
   initQrCard();
   initMirror();
@@ -372,7 +369,7 @@ function tokenFromUrl() {
 
 function showTokenScreen(message) {
   stopTimers();
-  cancelTouchGestures();
+  stopJoystick();
   disableAirMode();
   stopStream();
   closeKeyboard();
@@ -629,8 +626,8 @@ function updateActionButtons(data) {
 
   $$('[data-action]').forEach((button) => {
     const action = button.dataset.action;
-    if (action === 'move_mouse' || action === 'click' || action === 'media') {
-      // Mouse and media keys are not announced in `actions`; they are always allowed.
+    if (['move_mouse', 'click', 'scroll', 'double_click', 'media'].indexOf(action) !== -1) {
+      // Mouse, scroll and media keys are not announced in `actions`; they are always allowed.
       button.disabled = false;
       return;
     }
@@ -767,7 +764,12 @@ function onActionClick(event) {
     return;
   }
   cancelConfirmation(button);
-  runAction(button.dataset.action, buttonParams(button));
+  const action = button.dataset.action;
+  // Mouse buttons act on the cursor: send any movement still pending first.
+  if (action === 'click' || action === 'double_click' || action === 'scroll') {
+    flushPointer();
+  }
+  runAction(action, buttonParams(button));
 }
 
 function requestConfirmation(button) {
@@ -837,36 +839,37 @@ function savePreference(key, value) {
   }
 }
 
-/* ---------- Touchpad: the phone as a remote ---------- */
+/* ---------- Remote joystick: move the PC cursor ---------- */
 
-const TOUCHPAD_HINT_BASE = 'Drag a finger to move the cursor';
-const TOUCHPAD_HINT_AIR = 'Air mode on · tilt the phone or calibrate';
+const JOYSTICK_HINT_BASE = 'Drag the stick to move the PC cursor';
+const JOYSTICK_HINT_AIR = 'Air mode on · tilt the phone or calibrate';
 
-let touchpadClassTimer = 0;
 let airPermissionPending = false;
+let joystickClassTimer = 0;
 
-function initTouchpad() {
-  el.touchpadHint.textContent = TOUCHPAD_HINT_BASE;
-  el.touchpad.addEventListener('pointerdown', onTouchpadDown);
-  el.touchpad.addEventListener('pointermove', onTouchpadMove);
-  el.touchpad.addEventListener('pointerup', onTouchpadUp);
-  el.touchpad.addEventListener('pointercancel', onTouchpadUp);
-  el.touchpad.addEventListener('contextmenu', (event) => event.preventDefault());
+function initJoystick() {
+  el.joystickHint.textContent = JOYSTICK_HINT_BASE;
+  el.joystick.addEventListener('pointerdown', onJoystickDown);
+  el.joystick.addEventListener('pointermove', onJoystickMove);
+  el.joystick.addEventListener('pointerup', onJoystickUp);
+  el.joystick.addEventListener('pointercancel', onJoystickUp);
+  el.joystick.addEventListener('lostpointercapture', onJoystickUp);
+  el.joystick.addEventListener('contextmenu', (event) => event.preventDefault());
 
-  // If the browser pauses the page, release any drag in progress.
-  window.addEventListener('blur', cancelTouchGestures);
+  // If the browser pauses the page, release the stick.
+  window.addEventListener('blur', stopJoystick);
 }
 
-/* Collapsible gesture help: remembers whether it was open. */
-function initTouchpadHelp() {
-  const stored = readPreference(TOUCHPAD_HELP_KEY);
+/* Collapsible controller help: remembers whether it was open. */
+function initJoystickHelp() {
+  const stored = readPreference(JOYSTICK_HELP_KEY);
   if (stored === 'open') {
-    el.touchpadHelp.open = true;
+    el.joystickHelp.open = true;
   } else if (stored === 'closed') {
-    el.touchpadHelp.open = false;
+    el.joystickHelp.open = false;
   }
-  el.touchpadHelp.addEventListener('toggle', () => {
-    savePreference(TOUCHPAD_HELP_KEY, el.touchpadHelp.open ? 'open' : 'closed');
+  el.joystickHelp.addEventListener('toggle', () => {
+    savePreference(JOYSTICK_HELP_KEY, el.joystickHelp.open ? 'open' : 'closed');
   });
 }
 
@@ -880,208 +883,131 @@ function vibrate(milliseconds) {
   }
 }
 
-function averageY() {
-  let sum = 0;
-  touchpad.pointers.forEach((point) => {
-    sum += point.y;
-  });
-  return sum / Math.max(1, touchpad.pointers.size);
-}
-
-function showTouchpadStatus(text, fixed) {
-  clearTimeout(touchpadStatusTimer);
-  el.touchpadStatus.textContent = text;
-  if (text && !fixed) {
-    touchpadStatusTimer = setTimeout(() => {
-      if (el.touchpadStatus.textContent === text) {
-        el.touchpadStatus.textContent = '';
-      }
-    }, 900);
-  }
-}
-
-function onTouchpadDown(event) {
-  if (!token) {
+function onJoystickDown(event) {
+  if (!token || joystick.held) {
     return;
   }
   event.preventDefault();
   try {
-    el.touchpad.setPointerCapture(event.pointerId);
+    el.joystick.setPointerCapture(event.pointerId);
   } catch (error) {
-    // Without capture the gesture still works inside the pad.
+    // Without capture the stick still works inside the base.
   }
+  joystick.pointerId = event.pointerId;
+  joystick.held = true;
+  joystick.nx = 0;
+  joystick.ny = 0;
+  moveKnob(event);
+  el.joystick.classList.add('held');
+  vibrate(8);
 
-  const now = Date.now();
-  touchpad.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-
-  if (touchpad.pointers.size === 1) {
-    touchpad.gesture = 'pending';
-    touchpad.startX = event.clientX;
-    touchpad.startY = event.clientY;
-    touchpad.startT = now;
-    touchpad.moved = false;
-    touchpad.pending = { dx: 0, dy: 0 };
-    vibrate(8);
-
-    // Long press: start drag and drop.
-    clearTimeout(touchpad.longPressTimer);
-    touchpad.longPressTimer = setTimeout(() => {
-      if (touchpad.pointers.size === 1 && touchpad.gesture === 'pending') {
-        startDrag();
-      }
-    }, HOLD_MS);
-  } else if (touchpad.pointers.size === 2) {
-    clearTimeout(touchpad.longPressTimer);
-    if (touchpad.gesture === 'drag') {
-      endDrag();
-    }
-    touchpad.gesture = 'two_finger';
-    touchpad.pending = { dx: 0, dy: 0 };
-    touchpad.twoFinger = {
-      startY: averageY(),
-      lastY: averageY(),
-      startT: now,
-      moved: false,
-      accumulated: 0
-    };
+  joystick.lastTime = performance.now();
+  if (!joystick.frame) {
+    joystick.frame = window.requestAnimationFrame(joystickFrame);
   }
 }
 
-function onTouchpadMove(event) {
-  if (!touchpad.pointers.has(event.pointerId)) {
+function onJoystickMove(event) {
+  if (!joystick.held || event.pointerId !== joystick.pointerId) {
     return;
   }
   event.preventDefault();
-  const previous = touchpad.pointers.get(event.pointerId);
+  moveKnob(event);
+}
 
-  // Two fingers: scroll up/down. The current position of each finger is enough.
-  if (touchpad.gesture === 'two_finger') {
-    touchpad.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    const y = averageY();
-    const delta = y - touchpad.twoFinger.lastY;
-    touchpad.twoFinger.lastY = y;
-    if (Math.abs(y - touchpad.twoFinger.startY) > 6) {
-      touchpad.twoFinger.moved = true;
-    }
-    if (touchpad.twoFinger.moved) {
-      touchpad.twoFinger.accumulated += delta / PX_PER_WHEEL_STEP;
-      const notches = Math.trunc(touchpad.twoFinger.accumulated);
-      if (notches !== 0) {
-        touchpad.twoFinger.accumulated -= notches;
-        sendControl('scroll', { dy: clamp(notches, POINTER_LIMIT) });
-        showTouchpadStatus('Scrolling…', true);
-      }
-    }
+function onJoystickUp(event) {
+  if (event.pointerId !== undefined && event.pointerId !== joystick.pointerId) {
     return;
   }
-
-  // getCoalescedEvents() returns the samples the browser grouped into this
-  // event: they are all summed so no movement is lost between frames.
-  const samples = typeof event.getCoalescedEvents === 'function'
-    ? event.getCoalescedEvents()
-    : [];
-  const list = samples && samples.length ? samples : [event];
-  let lastX = previous.x;
-  let lastY = previous.y;
-  for (let i = 0; i < list.length; i += 1) {
-    const x = list[i].clientX;
-    const y = list[i].clientY;
-    const dx = x - lastX;
-    const dy = y - lastY;
-    lastX = x;
-    lastY = y;
-
-    if (touchpad.gesture !== 'pending' && touchpad.gesture !== 'move' && touchpad.gesture !== 'drag') {
-      continue;
-    }
-    // Threshold: below the minimum movement it still counts as a tap.
-    if (!touchpad.moved) {
-      const travel = Math.abs(x - touchpad.startX) + Math.abs(y - touchpad.startY);
-      if (travel > MOVE_THRESHOLD) {
-        touchpad.moved = true;
-        clearTimeout(touchpad.longPressTimer);
-        if (touchpad.gesture === 'pending') {
-          touchpad.gesture = 'move';
-        }
-      }
-    }
-    if (touchpad.moved) {
-      accumulateMovement(dx, dy);
-    }
-  }
-  touchpad.pointers.set(event.pointerId, { x: lastX, y: lastY });
+  stopJoystick();
 }
 
-function onTouchpadUp(event) {
-  if (!touchpad.pointers.has(event.pointerId)) {
+/* Places the knob where the finger is (clamped to the base) and stores the
+   normalized deflection used by the frame loop. */
+function moveKnob(event) {
+  const rect = el.joystick.getBoundingClientRect();
+  const radius = Math.max(1, rect.width / 2);
+  const dx = event.clientX - (rect.left + rect.width / 2);
+  const dy = event.clientY - (rect.top + rect.height / 2);
+  const distance = Math.hypot(dx, dy);
+  const scale = distance > radius ? radius / distance : 1;
+  const knobDx = dx * scale;
+  const knobDy = dy * scale;
+  joystick.radius = radius;
+  joystick.nx = knobDx / radius;
+  joystick.ny = knobDy / radius;
+  el.joystickKnob.style.transform =
+    'translate(calc(-50% + ' + knobDx + 'px), calc(-50% + ' + knobDy + 'px))';
+}
+
+/* Once per animation frame: turns the deflection into cursor pixels.
+   The further the stick is pushed past the dead zone, the faster it goes. */
+function joystickFrame(now) {
+  joystick.frame = 0;
+  if (!joystick.held || !token) {
     return;
   }
-  event.preventDefault();
-  touchpad.pointers.delete(event.pointerId);
-  const now = Date.now();
-  const duration = now - touchpad.startT;
+  const elapsed = Math.min(64, now - (joystick.lastTime || now)) / 16.6667;
+  joystick.lastTime = now;
 
-  if (touchpad.gesture === 'drag') {
-    endDrag();
-    touchpad.gesture = 'ignore';
-  } else if (touchpad.gesture === 'two_finger') {
-    if (!touchpad.twoFinger.moved && now - touchpad.twoFinger.startT < TAP_MAX_MS) {
-      sendControl('click', { button: 'right' });
-      vibrate(10);
-      showTouchpadStatus('Right click');
-    } else if (touchpad.twoFinger.moved) {
-      showTouchpadStatus('');
-    }
-    touchpad.gesture = 'ignore';
-  } else if (touchpad.gesture === 'move') {
-    flushPendingMovement();
-    touchpad.gesture = 'ignore';
-  } else if (touchpad.gesture === 'pending') {
-    clearTimeout(touchpad.longPressTimer);
-    if (duration < TAP_MAX_MS) {
-      sendControl('click', { button: 'left' });
-      vibrate(10);
-      showTouchpadStatus('Left click');
-    }
-    touchpad.gesture = 'ignore';
+  const magnitude = Math.min(1, Math.hypot(joystick.nx, joystick.ny));
+  const deflection = magnitude > JOYSTICK_DEAD_ZONE
+    ? (magnitude - JOYSTICK_DEAD_ZONE) / (1 - JOYSTICK_DEAD_ZONE)
+    : 0;
+  if (deflection > 0) {
+    const speedFactor = Math.pow(deflection, 1.5);
+    const ux = joystick.nx / magnitude;
+    const uy = joystick.ny / magnitude;
+    accumulatePointer(
+      ux * JOYSTICK_MAX_SPEED * speedFactor * elapsed,
+      uy * JOYSTICK_MAX_SPEED * speedFactor * elapsed
+    );
   }
+  joystick.frame = window.requestAnimationFrame(joystickFrame);
+}
 
-  if (touchpad.pointers.size === 0) {
-    clearTimeout(touchpad.longPressTimer);
-    flushPendingMovement();
-    touchpad.gesture = null;
-    touchpad.pending = { dx: 0, dy: 0 };
-    clearTimeout(touchpadClassTimer);
-    el.touchpad.classList.remove('moving', 'dragging');
+/* Stops the stick: zeroes the pending movement and returns the knob to the center. */
+function stopJoystick() {
+  if (joystick.frame) {
+    window.cancelAnimationFrame(joystick.frame);
+    joystick.frame = 0;
+  }
+  joystick.held = false;
+  joystick.pointerId = null;
+  joystick.nx = 0;
+  joystick.ny = 0;
+  resetPointerQueue();
+  if (el.joystickKnob) {
+    el.joystickKnob.style.transform = 'translate(-50%, -50%)';
+  }
+  if (el.joystick) {
+    el.joystick.classList.remove('held', 'moving');
   }
 }
 
-function startDrag() {
-  touchpad.gesture = 'drag';
-  touchpad.moved = true;
-  touchpad.pending = { dx: 0, dy: 0 };
-  sendControl('mouse_down', { button: 'left' });
-  vibrate(18);
-  el.touchpad.classList.add('dragging');
-  showTouchpadStatus('Dragging…', true);
+/* ---------- Sending to the server ---------- */
+
+function clamp(value, cap) {
+  return Math.max(-cap, Math.min(cap, value));
 }
 
-function endDrag() {
-  // The pending delta goes before the "release" so it does not drop at the old spot.
-  flushPendingMovement();
-  sendControl('mouse_up', { button: 'left' });
-  el.touchpad.classList.remove('dragging');
-  showTouchpadStatus('');
-}
-
-/* Accumulates finger movement in cursor pixels and asks for one send per frame. */
-function accumulateMovement(dx, dy) {
+/* Accumulates cursor pixels and asks for at most one send per animation frame. */
+function accumulatePointer(dx, dy) {
   if (!dx && !dy) {
     return;
   }
-  touchpad.pending.dx = clamp(touchpad.pending.dx + dx * TOUCHPAD_GAIN, POINTER_LIMIT);
-  touchpad.pending.dy = clamp(touchpad.pending.dy + dy * TOUCHPAD_GAIN, POINTER_LIMIT);
+  pointerPending.dx = clamp(pointerPending.dx + dx, POINTER_LIMIT);
+  pointerPending.dy = clamp(pointerPending.dy + dy, POINTER_LIMIT);
   schedulePointerSend();
+}
+
+function resetPointerQueue() {
+  pointerPending.dx = 0;
+  pointerPending.dy = 0;
+  if (pointerFrame) {
+    window.cancelAnimationFrame(pointerFrame);
+    pointerFrame = 0;
+  }
 }
 
 function schedulePointerSend() {
@@ -1095,18 +1021,17 @@ function schedulePointerSend() {
 function processPointerFrame() {
   pointerFrame = 0;
   if (!token) {
-    touchpad.pending = { dx: 0, dy: 0 };
+    resetPointerQueue();
     return;
   }
-  // Control actions (click, down, up…) go first so the gesture is not reordered;
-  // movements wait for the next frame.
-  if (controlPending > 0 || pointerInFlight >= MAX_POINTER_IN_FLIGHT) {
+  if (pointerInFlight >= MAX_POINTER_IN_FLIGHT) {
     schedulePointerSend();
     return;
   }
-  const dx = Math.round(touchpad.pending.dx);
-  const dy = Math.round(touchpad.pending.dy);
-  touchpad.pending = { dx: 0, dy: 0 };
+  const dx = Math.round(pointerPending.dx);
+  const dy = Math.round(pointerPending.dy);
+  pointerPending.dx = 0;
+  pointerPending.dy = 0;
   if (!dx && !dy) {
     return;
   }
@@ -1124,82 +1049,29 @@ function sendPointerMove(dx, dy) {
     dx: clamp(dx, POINTER_LIMIT),
     dy: clamp(dy, POINTER_LIMIT)
   });
-  lastPointerPromise = promise.catch(() => {});
   promise.finally(() => {
     pointerInFlight = Math.max(0, pointerInFlight - 1);
   });
-  el.touchpad.classList.add('moving');
-  clearTimeout(touchpadClassTimer);
-  touchpadClassTimer = setTimeout(() => {
-    el.touchpad.classList.remove('moving');
+  el.joystick.classList.add('moving');
+  clearTimeout(joystickClassTimer);
+  joystickClassTimer = setTimeout(() => {
+    el.joystick.classList.remove('moving');
   }, 250);
 }
 
-/* Sends the pending delta right now (the drag uses it before releasing). */
-function flushPendingMovement() {
+/* Sends the pending movement right now (used before a click or scroll). */
+function flushPointer() {
   if (pointerFrame) {
     window.cancelAnimationFrame(pointerFrame);
     pointerFrame = 0;
   }
-  const dx = Math.round(touchpad.pending.dx);
-  const dy = Math.round(touchpad.pending.dy);
-  touchpad.pending = { dx: 0, dy: 0 };
+  const dx = Math.round(pointerPending.dx);
+  const dy = Math.round(pointerPending.dy);
+  pointerPending.dx = 0;
+  pointerPending.dy = 0;
   if (dx || dy) {
     sendPointerMove(dx, dy);
   }
-}
-
-/* Cancels gestures (when changing tabs or losing focus). */
-function cancelTouchGestures() {
-  clearTimeout(touchpad.longPressTimer);
-  clearTimeout(touchpadClassTimer);
-  if (pointerFrame) {
-    window.cancelAnimationFrame(pointerFrame);
-    pointerFrame = 0;
-  }
-  if (touchpad.gesture === 'drag') {
-    sendControl('mouse_up', { button: 'left' });
-  }
-  touchpad.pointers.clear();
-  touchpad.gesture = null;
-  touchpad.pending = { dx: 0, dy: 0 };
-  if (el.touchpad) {
-    el.touchpad.classList.remove('moving', 'dragging');
-  }
-  showTouchpadStatus('');
-}
-
-/* ---------- Sending to the server ---------- */
-
-function clamp(value, cap) {
-  return Math.max(-cap, Math.min(cap, value));
-}
-
-/* Control actions (click, scroll, down, up): internal chain to respect the
-   logical order, but never blocking the interface. */
-function sendControl(action, params) {
-  if (!token) {
-    return;
-  }
-  controlPending += 1;
-  controlChain = controlChain
-    .catch(() => {})
-    .then(() => {
-      // First the accumulated movement, so the click/gesture arrives afterwards.
-      flushPendingMovement();
-      return lastPointerPromise.catch(() => {});
-    })
-    .then(() => {
-      if (!token) {
-        return null;
-      }
-      return sendRawAction(Object.assign({ action: action }, params || {}));
-    })
-    .catch(() => {})
-    .finally(() => {
-      controlPending = Math.max(0, controlPending - 1);
-      schedulePointerSend();
-    });
 }
 
 /* POST /api/action with X-Token, without waiting for the response body. */
@@ -1219,7 +1091,7 @@ async function sendRawAction(body) {
       return response;
     }
     if (response.status === 429) {
-      touchpad.pending = { dx: 0, dy: 0 };
+      resetPointerQueue();
       warnPointer('Too many requests. Wait a moment.', 'warning');
       return response;
     }
@@ -1242,7 +1114,7 @@ async function sendRawAction(body) {
     return response;
   } catch (error) {
     // No network: discard what is pending so a useless queue is not carried over.
-    touchpad.pending = { dx: 0, dy: 0 };
+    resetPointerQueue();
     warnPointer('Could not move the pointer. Check the connection.', 'error');
     throw error;
   }
@@ -1341,7 +1213,7 @@ function enableAirMode() {
   window.addEventListener('deviceorientation', onOrientation);
   updateAirSwitch(true);
   el.airModeControls.hidden = false;
-  el.touchpadHint.textContent = TOUCHPAD_HINT_AIR;
+  el.joystickHint.textContent = JOYSTICK_HINT_AIR;
   toast('Air mode on.', 'ok');
 
   // If the browser sends no data (e.g. desktop), it turns itself off.
@@ -1365,8 +1237,8 @@ function disableAirMode() {
   if (el.airModeControls) {
     el.airModeControls.hidden = true;
   }
-  if (el.touchpadHint) {
-    el.touchpadHint.textContent = TOUCHPAD_HINT_BASE;
+  if (el.joystickHint) {
+    el.joystickHint.textContent = JOYSTICK_HINT_BASE;
   }
 }
 
@@ -1429,8 +1301,8 @@ function onOrientation(event) {
   const dx = clamp(Math.round(dGamma * AIR_GAIN * airSensitivity), POINTER_LIMIT);
   const dy = clamp(Math.round(dBeta * AIR_GAIN * airSensitivity), POINTER_LIMIT);
   if (dx || dy) {
-    touchpad.pending.dx = clamp(touchpad.pending.dx + dx, POINTER_LIMIT);
-    touchpad.pending.dy = clamp(touchpad.pending.dy + dy, POINTER_LIMIT);
+    pointerPending.dx = clamp(pointerPending.dx + dx, POINTER_LIMIT);
+    pointerPending.dy = clamp(pointerPending.dy + dy, POINTER_LIMIT);
     schedulePointerSend();
   }
 }
@@ -1448,7 +1320,7 @@ function initMirror() {
     mirror.monitorChosen = true;
   }
 
-  // Collapsible help: remembers whether it was open, like the touchpad one.
+  // Collapsible help: remembers whether it was open, like the controller one.
   if (el.mirrorHelp) {
     const help = readPreference(MIRROR_HELP_KEY);
     if (help === 'open') {
@@ -2104,6 +1976,7 @@ function openKeyboard() {
   }
   mirror.keyboardOpen = true;
   cancelMirrorGesture(); // avoids ghost clicks while typing
+  stopJoystick();          // no ghost moves/clicks while typing
   el.keyboardPanel.hidden = false;
   el.keyboardToggle.setAttribute('aria-expanded', 'true');
   mirror.previousText = el.keyboardInput.value;
@@ -2232,6 +2105,7 @@ function setTab(name) {
     return;
   }
   tab = name;
+  el.app.dataset.tab = name;
   el.tabs.forEach((button) => {
     const active = button.dataset.tab === name;
     button.classList.toggle('active', active);
@@ -2242,16 +2116,16 @@ function setTab(name) {
     view.hidden = view.id !== 'view-' + name;
   });
   if (name !== 'screen') {
-    // Leaving Screen: no point in keeping the cursor moving or dragging.
-    cancelTouchGestures();
+    // Leaving Remote: no point in keeping the cursor moving.
+    stopJoystick();
     disableAirMode();
   }
   // The mirror loop only runs while its tab is visible.
+  closeKeyboard();
   if (name === 'mirror') {
     startStream();
   } else {
     stopStream();
-    closeKeyboard();
   }
   window.scrollTo({ top: 0 });
 }
@@ -2290,9 +2164,9 @@ function onVisibilityChange() {
       startStream();
     }
   } else {
-    // No browser tab in sight: no frames to request and no gestures to keep.
+    // No browser tab in sight: no frames to request and no stick to keep.
     stopStream();
-    cancelTouchGestures();
+    stopJoystick();
   }
 }
 

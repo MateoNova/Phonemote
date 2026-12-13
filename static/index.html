@@ -27,14 +27,12 @@
     <symbol id="i-power" viewBox="0 0 24 24">
       <path d="M13 2 4 14h7l-1 8 9-12h-7z"/>
     </symbol>
-    <symbol id="i-media" viewBox="0 0 24 24">
-      <circle cx="12" cy="12" r="9"/>
-      <path d="M10 8.5 16 12l-6 3.5z"/>
-    </symbol>
-    <symbol id="i-screen" viewBox="0 0 24 24">
-      <rect x="3" y="4" width="18" height="12" rx="2"/>
-      <path d="M8 20h8"/>
-      <path d="M12 16v4"/>
+    <symbol id="i-gamepad" viewBox="0 0 24 24">
+      <path d="M6 7h12a4 4 0 0 1 3.9 4.9l-1.1 5A3 3 0 0 1 15 18.5l-2-2h-2l-2 2a3 3 0 0 1-5.8-1.6l-1.1-5A4 4 0 0 1 6 7z"/>
+      <path d="M8 10v4"/>
+      <path d="M6 12h4"/>
+      <path d="M16 11h.01"/>
+      <path d="M18 13h.01"/>
     </symbol>
     <symbol id="i-apps" viewBox="0 0 24 24">
       <rect x="4" y="4" width="6" height="6" rx="1"/>
@@ -215,15 +213,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-power"/></svg>
           <span>Power</span>
         </button>
-        <button id="tab-media" class="tab" type="button" role="tab"
-                aria-selected="false" aria-controls="view-media" data-tab="media">
-          <svg class="icon" aria-hidden="true"><use href="#i-media"/></svg>
-          <span>Media</span>
-        </button>
         <button id="tab-screen" class="tab" type="button" role="tab"
                 aria-selected="false" aria-controls="view-screen" data-tab="screen">
-          <svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>
-          <span>Screen</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-gamepad"/></svg>
+          <span>Remote</span>
         </button>
         <button id="tab-mirror" class="tab" type="button" role="tab"
                 aria-selected="false" aria-controls="view-mirror" data-tab="mirror">
@@ -292,70 +285,58 @@
         </dl>
       </section>
 
-      <!-- Media tab -->
-      <section id="view-media" class="view" role="tabpanel" aria-labelledby="tab-media" hidden>
-        <h2 class="section-title">Playback</h2>
-        <div class="media-group" role="group" aria-label="Playback controls">
-          <button class="media-button" type="button" data-action="media" data-key="previous" aria-label="Previous track">
-            <svg class="icon" aria-hidden="true"><use href="#i-previous"/></svg>
-            <span class="media-label">Previous</span>
-          </button>
-          <button class="media-button featured" type="button" data-action="media" data-key="play_pause" aria-label="Play or pause">
-            <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
-            <span class="media-label">Play / Pause</span>
-          </button>
-          <button class="media-button" type="button" data-action="media" data-key="next" aria-label="Next track">
-            <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
-            <span class="media-label">Next</span>
-          </button>
+      <!-- Remote tab: joystick, click pad and media/volume gamepad. -->
+      <section id="view-screen" class="view" role="tabpanel" aria-labelledby="tab-screen" hidden>
+        <h2 class="section-title">Move the cursor</h2>
+        <p id="joystick-hint" class="joystick-hint">Drag the stick to move the PC cursor</p>
+        <div id="joystick" class="joystick" role="group"
+             aria-label="Joystick to move the PC cursor: drag the stick, and the further you push the faster the cursor moves">
+          <div id="joystick-knob" class="joystick-knob" aria-hidden="true">
+            <svg class="icon"><use href="#i-mouse"/></svg>
+          </div>
         </div>
 
-        <h2 class="section-title">Volume</h2>
-        <div class="media-group" role="group" aria-label="Volume controls">
-          <button class="media-button" type="button" data-action="media" data-key="volume_down" aria-label="Volume down">
-            <svg class="icon" aria-hidden="true"><use href="#i-volume-down"/></svg>
-            <span class="media-label">Volume −</span>
-          </button>
-          <button class="media-button" type="button" data-action="media" data-key="mute" aria-label="Mute">
-            <svg class="icon" aria-hidden="true"><use href="#i-mute"/></svg>
-            <span class="media-label">Mute</span>
-          </button>
-          <button class="media-button" type="button" data-action="media" data-key="volume_up" aria-label="Volume up">
-            <svg class="icon" aria-hidden="true"><use href="#i-volume-up"/></svg>
-            <span class="media-label">Volume +</span>
-          </button>
+        <h2 class="section-title">Click and scroll</h2>
+        <div class="pointer-pad" role="group" aria-label="Mouse clicks and scrolling">
+          <button class="button pointer-button" type="button" data-action="click" data-button="left">Left click</button>
+          <button class="button pointer-button" type="button" data-action="click" data-button="right">Right click</button>
+          <button class="button pointer-button pointer-button--wide" type="button" data-action="double_click">Double click</button>
+          <button class="button pointer-button" type="button" data-action="scroll" data-dy="120">Scroll up</button>
+          <button class="button pointer-button" type="button" data-action="scroll" data-dy="-120">Scroll down</button>
+        </div>
+
+        <h2 class="section-title">Media and volume</h2>
+        <div class="gamepad" role="group" aria-label="Media and volume controls">
+          <div class="media-group" role="group" aria-label="Playback controls">
+            <button class="media-button" type="button" data-action="media" data-key="previous" aria-label="Previous track">
+              <svg class="icon" aria-hidden="true"><use href="#i-previous"/></svg>
+              <span class="media-label">Previous</span>
+            </button>
+            <button class="media-button featured" type="button" data-action="media" data-key="play_pause" aria-label="Play or pause">
+              <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
+              <span class="media-label">Play / Pause</span>
+            </button>
+            <button class="media-button" type="button" data-action="media" data-key="next" aria-label="Next track">
+              <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
+              <span class="media-label">Next</span>
+            </button>
+          </div>
+          <div class="media-group" role="group" aria-label="Volume controls">
+            <button class="media-button" type="button" data-action="media" data-key="volume_down" aria-label="Volume down">
+              <svg class="icon" aria-hidden="true"><use href="#i-volume-down"/></svg>
+              <span class="media-label">Volume −</span>
+            </button>
+            <button class="media-button" type="button" data-action="media" data-key="mute" aria-label="Mute">
+              <svg class="icon" aria-hidden="true"><use href="#i-mute"/></svg>
+              <span class="media-label">Mute</span>
+            </button>
+            <button class="media-button" type="button" data-action="media" data-key="volume_up" aria-label="Volume up">
+              <svg class="icon" aria-hidden="true"><use href="#i-volume-up"/></svg>
+              <span class="media-label">Volume +</span>
+            </button>
+          </div>
         </div>
         <p class="note">The buttons control the PC's active window.</p>
-      </section>
-
-      <!-- Screen tab: TV-remote style touchpad. -->
-      <section id="view-screen" class="view" role="tabpanel" aria-labelledby="tab-screen" hidden>
-        <h2 class="section-title">Touchpad</h2>
-        <div id="touchpad" class="touchpad" role="group"
-             aria-label="Touchpad: drag a finger to move the cursor, tap to left-click">
-          <div class="touchpad-center" aria-hidden="true">
-            <svg class="icon"><use href="#i-mouse"/></svg>
-            <p id="touchpad-hint" class="touchpad-hint">Drag to move the cursor</p>
-          </div>
-          <p id="touchpad-status" class="touchpad-status" role="status" aria-live="polite"></p>
-        </div>
-
-        <details id="touchpad-help" class="help-details" open>
-          <summary>How to use the touchpad</summary>
-          <ul>
-            <li><strong>One finger dragging:</strong> moves the cursor.</li>
-            <li><strong>A quick tap:</strong> left click.</li>
-            <li><strong>Two fingers tapping together:</strong> right click.</li>
-            <li><strong>Two fingers sliding vertically:</strong> scroll up and down.</li>
-            <li><strong>Press and hold for half a second, then drag:</strong> drag and drop.</li>
-          </ul>
-        </details>
-
-        <h2 class="section-title">Click</h2>
-        <div class="click-group">
-          <button class="button" type="button" data-action="click" data-button="left">Left click</button>
-          <button class="button" type="button" data-action="click" data-button="right">Right click</button>
-        </div>
 
         <!-- Air mode (gyroscope). Hidden if the browser does not allow it. -->
         <div id="air-mode" class="air-mode" hidden>
@@ -384,6 +365,17 @@
             </button>
           </div>
         </div>
+
+        <details id="joystick-help" class="help-details" open>
+          <summary>How to use the remote</summary>
+          <ul>
+            <li><strong>The stick:</strong> drag it to move the cursor. The direction you push is the direction the cursor goes, and the further you push, the faster it moves.</li>
+            <li><strong>Left click and Right click:</strong> click at the cursor's position.</li>
+            <li><strong>Double click:</strong> open files or folders with two quick clicks.</li>
+            <li><strong>Scroll up and Scroll down:</strong> scroll the window under the cursor.</li>
+            <li><strong>Media and volume:</strong> control what the PC is playing and its sound.</li>
+          </ul>
+        </details>
       </section>
 
       <!-- Mirror tab: live PC screen and absolute touch. -->
@@ -423,11 +415,6 @@
           </ul>
         </details>
 
-        <button id="keyboard-toggle" class="button keyboard-floating" type="button"
-                aria-expanded="false" aria-controls="keyboard-panel">
-          <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
-          Keyboard
-        </button>
       </section>
 
       <!-- Apps tab -->
@@ -449,6 +436,14 @@
       </section>
 
     </main>
+
+    <!-- One floating keyboard button, shared by the Remote and Mirror tabs.
+         It is shown/hidden with the #app[data-tab] attribute. -->
+    <button id="keyboard-toggle" class="button keyboard-floating" type="button"
+            aria-expanded="false" aria-controls="keyboard-panel">
+      <svg class="icon" aria-hidden="true"><use href="#i-keyboard"/></svg>
+      <span class="keyboard-floating-label">Keyboard</span>
+    </button>
 
     <!-- Mirror keyboard: fixed bottom panel. Opening it pauses mirror taps
          so no ghost clicks get through. -->

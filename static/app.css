@@ -371,6 +371,12 @@ code {
   padding: 18px 16px calc(var(--footer-bar) + 24px + var(--safe-bottom));
 }
 
+/* The floating keyboard button overlaps the bottom band: leave room for it. */
+#app[data-tab="screen"] .content,
+#app[data-tab="mirror"] .content {
+  padding-bottom: calc(var(--footer-bar) + 80px + var(--safe-bottom));
+}
+
 .view {
   display: grid;
   gap: 16px;
@@ -633,67 +639,92 @@ code {
   color: var(--text);
 }
 
-/* ---------- Screen: touchpad ---------- */
+/* ---------- Remote: joystick, click pad and gamepad ---------- */
 
-.touchpad {
+.joystick-hint {
+  margin: 0 0 12px;
+  text-align: center;
+  font-size: 0.9rem;
+  color: var(--text-soft);
+}
+
+.joystick {
   position: relative;
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: min(58vh, 460px);
-  min-height: 220px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  width: min(260px, 62vw);
+  aspect-ratio: 1 / 1;
+  margin: 0 auto 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
   background:
-    radial-gradient(80% 60% at 50% 40%, rgba(76, 194, 255, 0.08), transparent 70%),
+    radial-gradient(circle at 50% 45%, rgba(76, 194, 255, 0.12), transparent 65%),
     var(--surface);
+  box-shadow: inset 0 0 0 10px rgba(255, 255, 255, 0.02);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
-  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.touchpad-center {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  color: var(--text-soft);
-  pointer-events: none;
-}
-
-.touchpad-center .icon {
-  width: 44px;
-  height: 44px;
-  color: var(--accent);
-}
-
-.touchpad-hint {
-  font-size: 0.9rem;
-  text-align: center;
-  max-width: 240px;
-}
-
-.touchpad-status {
-  position: absolute;
-  top: 14px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 0.85rem;
-  font-weight: 700;
-  color: var(--warning);
-  pointer-events: none;
-}
-
-.touchpad.moving {
+.joystick.held {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(76, 194, 255, 0.18), 0 0 26px rgba(76, 194, 255, 0.25);
 }
 
-.touchpad.dragging {
-  border-color: var(--warning);
-  background:
-    radial-gradient(80% 60% at 50% 40%, rgba(255, 196, 71, 0.1), transparent 70%),
-    var(--surface);
+.joystick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 44%;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--accent);
+  transform: translate(-50%, -50%);
+  transition: box-shadow 0.12s ease;
+  pointer-events: none;
+}
+
+.joystick-knob .icon {
+  width: 38%;
+  height: 38%;
+}
+
+.joystick.held .joystick-knob,
+.joystick.moving .joystick-knob {
+  box-shadow: 0 0 18px rgba(76, 194, 255, 0.35);
+}
+
+/* Click and scroll pad. */
+.pointer-pad {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pointer-button {
+  min-height: 56px;
+  font-weight: 600;
+}
+
+.pointer-button--wide {
+  grid-column: 1 / -1;
+}
+
+/* Media and volume gamepad cluster. */
+.gamepad {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-2);
+}
+
+.gamepad .media-button {
+  min-height: 88px;
 }
 
 /* Collapsible gesture help. */
@@ -726,12 +757,6 @@ code {
 
 .help-details strong {
   color: var(--text);
-}
-
-.click-group {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
 }
 
 /* ---------- Screen: air mode (gyroscope) ---------- */
@@ -971,8 +996,10 @@ code {
   text-align: center;
 }
 
-/* Keyboard: floating button and bottom panel. */
+/* Keyboard: floating button and bottom panel.
+   One single button, shared by the Remote and Mirror tabs. */
 .keyboard-floating {
+  display: none;
   position: fixed;
   right: 16px;
   bottom: calc(var(--footer-bar) + 14px + var(--safe-bottom));
@@ -983,6 +1010,11 @@ code {
   background: var(--surface-2);
   border-color: var(--border-strong);
   box-shadow: var(--shadow);
+}
+
+#app[data-tab="screen"] .keyboard-floating,
+#app[data-tab="mirror"] .keyboard-floating {
+  display: inline-flex;
 }
 
 .keyboard-panel {
@@ -1177,8 +1209,8 @@ code {
     min-height: 130px;
   }
 
-  .touchpad {
-    height: min(56vh, 520px);
+  .joystick {
+    width: min(300px, 40vw);
   }
 
   .app-list {
@@ -1256,7 +1288,7 @@ code {
   background: var(--bg-2);
 }
 
-/* With five tabs, on very narrow screens the text shrinks a little. */
+/* With four tabs, on very narrow screens the text shrinks a little. */
 @media (max-width: 380px) {
   .tab {
     font-size: 0.72rem;
@@ -1278,6 +1310,20 @@ code {
 
   .quick-keys {
     gap: 6px;
+  }
+
+  /* The floating keyboard button becomes a round icon so it covers less
+     content on small screens. */
+  .keyboard-floating {
+    width: 48px;
+    height: 48px;
+    min-height: 48px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .keyboard-floating-label {
+    display: none;
   }
 }
 
