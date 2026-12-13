@@ -3,14 +3,15 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.5](https://img.shields.io/badge/API-v1.5-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.7](https://img.shields.io/badge/API-v1.7-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
 interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, move
-the mouse with a joystick and click with emoji buttons, and **see the PC screen live** (Mirror tab) to
-tap exactly where you want. Nothing to install on the phone — just open the link. Everything stays on
-your local network (or goes through a private tunnel). This documentation covers API version **1.5**.
+the mouse with a laptop-style touchpad and click with emoji buttons, and **see the PC screen live**
+(Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
+Everything stays on your local network (or goes through a private tunnel). This documentation covers
+API version **1.7**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -39,10 +40,10 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Area | What you get |
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
-| **Remote** | TV-remote layout: a centred joystick that moves the cursor at a constant speed in the direction you push it, plus emoji-only buttons — 👆 Left click, 🖱️ Right click, 👆👆 Double click, and a media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔉 Volume down, 🔊 Volume up, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel. |
+| **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer for fine placement and a small cursor map shows where it is. Emoji-only buttons: 👆 Left click, 🖱️ Right click, 👆👆 Double click, and a media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔉 Volume down, 🔊 Volume up, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel. |
 | **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
-| **Settings** | Per-device preferences, saved in this browser only: joystick **Cursor speed** and **Dead zone**, Mirror **Image quality** and **Image size**, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
+| **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, QR code in the console and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
 | **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
 
@@ -65,7 +66,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Screen | Image |
 |---|---|
 | Power tab | ![Power tab](screenshots/phone-power.png) |
-| Remote tab (TV-remote joystick and emoji buttons) | ![Remote tab](screenshots/phone-remote.png) |
+| Remote tab (precision touchpad and emoji buttons) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
 | Settings tab | ![Settings tab](screenshots/phone-settings.png) |
 | Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
@@ -146,15 +147,17 @@ The UI is organized into five tabs:
   Machine status sits below: battery and power, network and uptime. Destructive actions ask for
   confirmation with a second tap; shutdown and restart have a 20 s countdown (configurable) and a
   panel to cancel them.
-- **Remote**: a TV-remote style pad with a centred joystick that moves the cursor at a constant speed,
-  emoji-only buttons — 👆 Left click, 🖱️ Right click, 👆👆 Double click — and a media and volume cluster
+- **Remote**: a laptop-style touchpad that moves the cursor relative to your finger (drag, tap to
+  click, press and hold to drag, two fingers to scroll, two-finger tap for right-click), a 🎯 Precision
+  chip for fine placement, a small cursor map, emoji-only buttons — 👆 Left click, 🖱️ Right click,
+  👆👆 Double click — and a media and volume cluster
   (⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔉 Volume down, 🔊 Volume up, 🔇 Mute). The **Air mode and help**
   panel is collapsed at the bottom. Details in [Your phone as a remote](#your-phone-as-a-remote).
 - **Mirror**: the PC screen live, with absolute tap and a floating keyboard. Details in
   [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone).
 - **Apps**: launches the apps from `config.json` and opens a URL in the PC browser.
-- **Settings** (gear icon, same bottom navigation): preferences for this phone — joystick **Cursor
-  speed** and **Dead zone**, Mirror **Image quality** and **Image size**, **Vibration**, **Keep the
+- **Settings** (gear icon, same bottom navigation): preferences for this phone — touchpad **Pointer
+  speed** and **Precision speed**, Mirror **Image quality** and **Image size**, **Vibration**, **Keep the
   screen on**, the connection summary and a reset to defaults. Details in [Settings](#settings).
 
 The **Keyboard** button is shared by the Remote and Mirror tabs: on Remote it is the **⌨ Keyboard**
@@ -164,13 +167,21 @@ name, the user and whether there is a connection to the PC. A banner at the top 
 
 ## Your phone as a remote
 
-The **Remote** tab turns your phone into a TV-style remote for the PC:
+The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
 
-- **Joystick**: centred on the pad. Drag the stick in the direction you want the cursor to go: outside
-  an 18% dead zone the cursor always moves at the same constant speed in that direction, so pushing
-  further does not accelerate and diagonals are not faster. Tapping the stick does not click, so a
-  short brush never fires a click by accident. These two values are defaults: if the cursor feels too
-  fast, too slow or too twitchy, tune **Cursor speed** and **Dead zone** in [Settings](#settings).
+- **Touchpad**: drag a finger on the pad and the cursor moves relatively, in the same direction and
+  proportionally to the finger. The default is 2.0×, so one pixel of finger travel moves the cursor
+  two pixels; **Pointer speed** in [Settings](#settings) changes it between 0.5× and 4.0×.
+  - **Tap**: left click at the cursor's position.
+  - **Press and hold, then drag**: holds the left button while you move, to select text, move windows
+    or drag files.
+  - **Two-finger vertical drag**: scrolls the active window.
+  - **Two-finger tap**: right click.
+- **🎯 Precision**: chip under the pad. While it is on, the pointer moves at the **Precision speed**
+  from [Settings](#settings) (default 25 %) for fine placement; tap it again to go back to normal
+  speed. It is a session toggle and resets when the page reloads.
+- **Cursor map**: a thin strip under the pad draws the cursor position, fed by `/api/status`, so you
+  can find the pointer without switching to the Mirror tab.
 - **Mouse buttons** (left cluster, emoji only): 👆 **Left click**, 🖱️ **Right click** and
   👆👆 **Double click** click at the cursor's position. Double click is two presses 50 ms apart, handy
   for opening files and folders. Every button has an English tooltip and screen-reader label.
@@ -178,7 +189,7 @@ The **Remote** tab turns your phone into a TV-style remote for the PC:
   ⏭ **Next**; 🔉 **Volume down**, 🔊 **Volume up**, 🔇 **Mute**. They are sent as standard media keys
   to the PC's active window.
 - **Keyboard**: the **⌨ Keyboard** pill in the bottom row of the remote opens the on-screen keyboard
-  and text field. While the keyboard is open the joystick is paused, so nothing moves by accident.
+  and text field. While the keyboard is open the touchpad is paused, so nothing moves by accident.
 - **Air mode and help**: collapsed at the bottom of the remote. Air mode (experimental) moves the
   cursor by tilting the phone, with a sensitivity control and a *Calibrate* button; on iOS it asks for
   sensor permission, and if the browser does not expose the sensors the block does not appear. The
@@ -188,9 +199,10 @@ The **Remote** tab turns your phone into a TV-style remote for the PC:
 - The access QR code is still available: on the PC the **"Connect from your phone"** card appears; on
   the phone it is not shown, because you are already in.
 
-Under the hood the joystick sends `move_mouse`, the mouse buttons send `click` and `double_click`, and
-the media buttons send `media`. Requests are batched per animation frame, so the cursor does not build
-up lag.
+Under the hood the touchpad sends `move_mouse` (and `scroll` with two fingers); a press-and-hold drag
+sends `mouse_down` before the movement and `mouse_up` after it. The mouse buttons send `click` and
+`double_click`, and the media buttons send `media`. Requests are batched per animation frame, so the
+cursor does not build up lag.
 
 ## See and control your PC from your phone
 
@@ -209,7 +221,7 @@ Wi-Fi, with Pillow installed, the usual result is 15-18 fps.
   taskbar) is used. With a single monitor they are hidden.
 - **Floating keyboard** (**Keyboard** button, shared with the Remote tab): opens a text field that
   sends what you type to the PC character by character, plus quick-key buttons (Enter, Esc, Tab,
-  Backspace, arrows and Delete). While the keyboard is open, Mirror taps and the joystick are paused
+  Backspace, arrows and Delete). While the keyboard is open, Mirror taps and the touchpad are paused
   so no ghost clicks are generated.
 - **fps indicator**: the bar shows frames per second and the current width; if the phone cannot keep
   up, lower the width and quality on its own.
@@ -243,8 +255,8 @@ Mirror changes restart the live stream.
 
 | Group | Control | What it does |
 |---|---|---|
-| **Joystick** | **Cursor speed** (8-60 px/frame, default 26) | How many pixels the cursor moves per animation frame past the dead zone. The speed is constant: pushing further does not accelerate. |
-| | **Dead zone** (5-40 %, default 18 %) | How far you must push the stick before the cursor starts moving. A larger value forgives a shaky thumb. |
+| **Touchpad** | **Pointer speed** (0.5×-4.0×, default 2.0×) | How many cursor pixels move for each pixel of finger movement on the Remote touchpad. 1× follows the finger; higher values cover the screen with less dragging. |
+| | **Precision speed** (10-100 %, default 25 %) | Speed multiplier used while the 🎯 Precision chip on the Remote tab is on. Lower is slower and easier for fine placement. |
 | **Mirror** | **Image quality** (Low/Medium/High = 50/70/85, default Medium) | JPEG quality of each stream frame. |
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
@@ -252,8 +264,9 @@ Mirror changes restart the live stream.
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
-The joystick controls answer the most common complaint: if the cursor is hard to control, lower
-**Cursor speed** so it moves less per frame and raise **Dead zone** so it needs a firmer push.
+The touchpad controls answer the most common complaint: if the cursor is hard to control, lower
+**Pointer speed** so it moves less for the same drag, or turn on 🎯 **Precision** for fine work and
+adjust **Precision speed** until it feels right.
 
 ## Configuration (`config.json`)
 
@@ -394,10 +407,10 @@ closer to the router: the Mirror tab moves more data than the Remote tab.
 request a frame by hand: `http://127.0.0.1:8765/api/stream?t=TOKEN`. A 429 means you passed the 3600
 frames/minute; a 400 means checking `monitor` or `format`.
 
-**The Remote joystick is laggy, too fast, too slow or the cursor overshoots.** It sends many small
+**The Remote touchpad is laggy, too fast, too slow or the cursor overshoots.** It sends many small
 requests; check that you are not going through a slow tunnel (Tailscale goes direct, Cloudflare/ngrok
-add a hop) and that the PC is not overloaded. For speed and twitchiness, lower or raise **Cursor
-speed** and **Dead zone** in [Settings](#settings); for precise placement, use the Mirror tab.
+add a hop) and that the PC is not overloaded. For speed, lower or raise **Pointer speed** (or use 🎯
+**Precision**) in [Settings](#settings); for precise placement, use the Mirror tab.
 
 **The server does not start.** Run `py -3.12 server.py` in a console to see the real error, and check
 `mando.log`.
@@ -413,8 +426,8 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.5"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), battery, available actions and `version` (`1.5`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.7"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, available actions and `version` (`1.7`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
@@ -502,7 +515,7 @@ phonemote/
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.5
+  CONTRACT.md          API contract v1.7
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   screenshots/         UI screenshots
