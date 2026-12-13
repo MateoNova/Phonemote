@@ -25,7 +25,7 @@ home, start with Tailscale.
 ## The Mirror tab over a tunnel
 
 The **Mirror** tab (live PC screen) works over the same tunnel as the rest of the app: same URL and
-same token, nothing else to open. But it moves much more bandwidth than the touchpad: each frame is
+same token, nothing else to open. But it moves much more bandwidth than the Remote tab: each frame is
 about **80 KB at 1280x720 with JPEG** (Pillow installed) and, at 15-18 fps, active use is around
 1 MB/s; with a lower width it drops to hundreds of KB/s. Because of that:
 

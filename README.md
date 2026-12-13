@@ -3,14 +3,14 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.3](https://img.shields.io/badge/API-v1.3-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.4](https://img.shields.io/badge/API-v1.4-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
-interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, drive
-the mouse with your finger on a touchpad, and **see the PC screen live** (Mirror tab) to tap exactly
-where you want. Nothing to install on the phone — just open the link. Everything stays on your local
-network (or goes through a private tunnel). This documentation covers API version **1.3**.
+interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, move
+the mouse with a joystick and click with a button pad, and **see the PC screen live** (Mirror tab) to
+tap exactly where you want. Nothing to install on the phone — just open the link. Everything stays on
+your local network (or goes through a private tunnel). This documentation covers API version **1.4**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -38,8 +38,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Area | What you get |
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
-| **Media** | Play/pause, next, previous, volume up/down and mute, sent as standard media keys to the active window. |
-| **Touchpad** | Relative mouse on a large pad: move, left/right click, scroll, drag and drop, plus an optional experimental air mode driven by the phone's gyroscope. |
+| **Remote** | Joystick that moves the cursor, with speed proportional to how far you push it; a click pad with **Left click**, **Right click**, **Double click**, **Scroll up** and **Scroll down**; and a compact media and volume gamepad (previous / play-pause / next, volume down / mute / volume up). The optional experimental air mode is here too. |
 | **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Access** | Token authentication, QR code in the console and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
@@ -64,13 +63,12 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Screen | Image |
 |---|---|
 | Power tab | ![Power tab](screenshots/phone-power.png) |
-| Media tab | ![Media tab](screenshots/phone-media.png) |
-| Screen tab (touchpad) | ![Screen tab](screenshots/phone-screen.png) |
+| Remote tab (joystick, click pad and media keys) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
 | Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
 | Mirror keyboard | ![Mirror keyboard](screenshots/phone-mirror-keyboard.png) |
 | Access QR code | ![Access QR code](screenshots/phone-qr.png) |
-| Screen tab on a small phone (320 px) | ![Small screen](screenshots/phone-screen-small.png) |
+| Remote tab on a small phone (320 px) | ![Remote tab on a small phone](screenshots/phone-remote-small.png) |
 
 ## Requirements
 
@@ -137,45 +135,50 @@ on that browser. If you open that screen from the PC itself, it also shows the p
 
 ## Using the web app
 
-The UI is organized into five tabs:
+The UI is organized into four tabs:
 
 - **Power** (default tab): shut down, restart, sleep, lock, sign out and cancel a pending shutdown.
   Machine status sits below: battery and power, network and uptime. Destructive actions ask for
   confirmation with a second tap; shutdown and restart have a 20 s countdown (configurable) and a
   panel to cancel them.
-- **Media**: play/pause, previous, next, volume up/down and mute. They act on the PC's active window.
-- **Screen**: a large touchpad to drive the mouse, left/right click buttons and the optional air mode.
+- **Remote**: a joystick to move the cursor, buttons for **Left click**, **Right click**,
+  **Double click**, **Scroll up** and **Scroll down**, and the compact media and volume gamepad
+  (previous / play-pause / next, volume down / mute / volume up). The optional air mode is here too.
   Details in [Your phone as a remote](#your-phone-as-a-remote).
 - **Mirror**: the PC screen live, with absolute tap and a floating keyboard. Details in
   [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone).
 - **Apps**: launches the apps from `config.json` and opens a URL in the PC browser.
 
-The header shows the machine name, the user and whether there is a connection to the PC. A banner at
-the top appears while `safe_mode` is active.
+The floating **Keyboard** button (bottom-right) is shared by the Remote and Mirror tabs. The header
+shows the machine name, the user and whether there is a connection to the PC. A banner at the top
+appears while `safe_mode` is active.
 
 ## Your phone as a remote
 
-The Screen tab turns your phone into a mouse. Everything is done with gestures on the touchpad.
+The **Remote** tab turns your phone into a mouse and a media remote:
 
-| Touchpad gesture | What it does |
-|---|---|
-| One finger dragging | Moves the cursor. |
-| Short tap | Left click. |
-| Two fingers tapping together | Right click. |
-| Two fingers sliding vertically | Scroll (up/down). |
-| Hold for half a second and drag | Drag and drop. |
-
-Under the hood each gesture maps to an API call: `move_mouse`, `click`, `scroll`, `mouse_down` and
-`mouse_up` (drag = down, move, up). Requests are sent per frame, so the cursor does not build up lag.
-
-- **Click**: *Left click* and *Right click* buttons, in case you would rather press than tap.
-- **Air mode** (experimental): a switch on the Screen tab. It moves the cursor by tilting the phone.
+- **Joystick**: drag the stick to move the cursor. The direction you push is the direction the cursor
+  goes, and the further you push it the faster it moves. There is an 18% dead zone around the center,
+  and the stick only moves the cursor: tapping it does not click, so a short brush never fires a click
+  by accident.
+- **Click pad**: **Left click**, **Right click** and **Double click** buttons click at the cursor's
+  position. **Double click** sends two presses 50 ms apart, handy for opening files and folders.
+- **Scroll**: **Scroll up** and **Scroll down** scroll the window under the cursor.
+- **Media and volume**: the compact gamepad has previous / play-pause / next and volume down / mute /
+  volume up. They are sent as standard media keys to the PC's active window.
+- **Floating keyboard**: the **Keyboard** button (bottom-right, shared with the Mirror tab) opens the
+  on-screen keyboard. While it is open the joystick is paused, so nothing moves by accident.
+- **Air mode** (experimental): a switch on the Remote tab. It moves the cursor by tilting the phone.
   On iOS it asks for sensor permission; it has a sensitivity control and a *Calibrate* button. If the
   browser does not expose the sensors, the block does not appear.
-- **To see where you tap**: the Screen tab moves the cursor "blind". If you want to see the screen and
+- **To see where you tap**: the Remote tab moves the cursor "blind". If you want to see the screen and
   click exactly, use the **Mirror** tab.
 - The access QR code is still available: on the PC the **"Connect from your phone"** card appears; on
   the phone it is not shown, because you are already in.
+
+Under the hood the joystick sends `move_mouse`, the buttons send `click`, `double_click` and `scroll`,
+and the gamepad sends `media`. Requests are batched per animation frame, so the cursor does not build
+up lag.
 
 ## See and control your PC from your phone
 
@@ -192,9 +195,10 @@ Wi-Fi, with Pillow installed, the usual result is 15-18 fps.
 - **Monitor chips**: when there is more than one monitor they appear at the top; the chosen one is
   remembered on the phone and, if you have not chosen yet, the primary monitor (the one with the
   taskbar) is used. With a single monitor they are hidden.
-- **Floating keyboard** (**Keyboard** button): opens a text field that sends what you type to the PC
-  character by character, plus quick-key buttons (Enter, Esc, Tab, Backspace, arrows and Delete).
-  While the keyboard is open, Mirror taps are paused so no ghost clicks are generated.
+- **Floating keyboard** (**Keyboard** button, shared with the Remote tab): opens a text field that
+  sends what you type to the PC character by character, plus quick-key buttons (Enter, Esc, Tab,
+  Backspace, arrows and Delete). While the keyboard is open, Mirror taps and the joystick are paused
+  so no ghost clicks are generated.
 - **fps indicator**: the bar shows frames per second and the current width; if the phone cannot keep
   up, lower the width and quality on its own.
 
@@ -351,14 +355,14 @@ requests/minute, 6000 pointer actions or 3600 mirror frames; wait a minute.
 `py -3.12 -c "import PIL; print(PIL.__version__)"`. Without Pillow frames are PNGs of several MB.
 2) Lower the width or quality (`stream_width`/`stream_quality` in config, or the URL parameters).
 3) A slow tunnel hurts the Mirror tab: Tailscale goes direct; Cloudflare/ngrok add a hop. 4) Move
-closer to the router: the Mirror tab moves more data than the touchpad.
+closer to the router: the Mirror tab moves more data than the Remote tab.
 
 **The Mirror tab does not connect.** Check `Invoke-RestMethod http://127.0.0.1:8765/api/health` and
 request a frame by hand: `http://127.0.0.1:8765/api/stream?t=TOKEN`. A 429 means you passed the 3600
 frames/minute; a 400 means checking `monitor` or `format`.
 
-**The touchpad is choppy.** It sends many small requests; check that you are not going through a slow
-tunnel (Tailscale goes direct, Cloudflare/ngrok add a hop) and that the PC is not overloaded.
+**The Remote joystick is laggy.** It sends many small requests; check that you are not going through
+a slow tunnel (Tailscale goes direct, Cloudflare/ngrok add a hop) and that the PC is not overloaded.
 
 **The server does not start.** Run `py -3.12 server.py` in a console to see the real error, and check
 `mando.log`.
@@ -374,8 +378,8 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.3"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), battery, available actions and `version` (`1.3`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.4"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), battery, available actions and `version` (`1.4`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
@@ -401,6 +405,7 @@ upscales the image: if you request more width than the monitor, you get the real
 | `move_mouse` | `dx`, `dy` (-3000..3000) | Moves the cursor relative to its position. |
 | `scroll` | `dy` (-2000..2000) | Vertical wheel: `dy>0` up, `dy<0` down (1 unit = one notch). |
 | `click` | `button`: `left`, `right` | Mouse click (press and release). |
+| `double_click` | `button`: `left`, `right` (default `left`) | Two clicks 50 ms apart (open files and folders). |
 | `mouse_down` | `button`: `left`, `right` | Presses the button and holds it (start of a drag). |
 | `mouse_up` | `button`: `left`, `right` | Releases the button (end of a drag). |
 | `move_mouse_at` | `monitor` (1..n), `nx`, `ny` (0..1) | Moves the cursor to an absolute position on the monitor (used by the Mirror tab). |
@@ -414,8 +419,9 @@ To drag: `mouse_down`, several `move_mouse` calls and `mouse_up` with the same b
 uses the `_at` variants with `monitor`, `nx` and `ny`.
 
 Per-IP limits: `requests_per_minute` (default 600) for general requests, 6000/min for pointer actions
-(`move_mouse`, `scroll`, `click`, `mouse_down`, `mouse_up` and the `*_at` variants), which do not spend
-the general quota, and 3600/min for `/api/stream`. Past the limit the server answers 429.
+(`move_mouse`, `scroll`, `click`, `double_click`, `mouse_down`, `mouse_up` and the `*_at` variants),
+which do not spend the general quota, and 3600/min for `/api/stream`. Past the limit the server answers
+429.
 
 Actions that shut down, restart, sleep, lock or sign out return `403` while `safe_mode` is active. With
 `MANDO_DRY_RUN=1` nothing real is executed.
@@ -461,7 +467,7 @@ phonemote/
   start.bat            manual start with console (and browser)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.3
+  CONTRACT.md          API contract v1.4
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   screenshots/         UI screenshots
