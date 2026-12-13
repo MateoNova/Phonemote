@@ -33,7 +33,7 @@ Write-Host "==> Building phonemote.exe" -ForegroundColor Cyan
 if (Test-Path build) { Remove-Item build -Recurse -Force }
 $code = Invoke-Native {
     py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote `
-        --add-data "static;static" server.py
+        --icon "assets\icon.ico" --add-data "static;static" server.py
 }
 if ($code -ne 0) { throw "PyInstaller failed ($code)" }
 
@@ -58,6 +58,27 @@ if ((Invoke-Native { & $iscc "/DAppVersion=$version" installer.iss }) -ne 0) {
 $exe = Get-Item "dist\phonemote.exe"
 $setup = Get-ChildItem "dist\PhonemoteSetup-*.exe" | Sort-Object LastWriteTime |
     Select-Object -Last 1
+
+# Optional code signing: set SIGNING_PFX (path to a .pfx) and SIGNING_PFX_PASSWORD
+# before running this script to sign both binaries locally.
+if ($env:SIGNING_PFX -and $env:SIGNING_PFX_PASSWORD) {
+    Write-Host "==> Signing the binaries" -ForegroundColor Cyan
+    $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if (-not $signtool) {
+        throw "signtool.exe not found (install the Windows SDK) or unset SIGNING_PFX."
+    }
+    foreach ($file in @($exe.FullName, $setup.FullName)) {
+        & $signtool.Source sign /f $env:SIGNING_PFX /p $env:SIGNING_PFX_PASSWORD `
+            /fd sha256 /tr http://timestamp.digicert.com /td sha256 $file
+        if ($LASTEXITCODE -ne 0) { throw "signtool failed on $file" }
+    }
+    foreach ($file in @($exe.FullName, $setup.FullName)) {
+        $status = (Get-AuthenticodeSignature $file).Status
+        Write-Host ("  {0} -> {1}" -f (Split-Path $file -Leaf), $status)
+        if ($status -ne "Valid") { throw "invalid signature on $file" }
+    }
+}
+
 Write-Host ""
 Write-Host "Done:" -ForegroundColor Green
 Write-Host ("  {0}  ({1:N1} MB)" -f $exe.FullName, ($exe.Length / 1MB))

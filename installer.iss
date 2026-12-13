@@ -1,5 +1,5 @@
 ; Inno Setup script for Phonemote (per-user install, no admin required).
-; Build:  py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote --add-data "static;static" server.py
+; Build:  py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote --icon assets\icon.ico --add-data "static;static" server.py
 ;         "C:\Users\<you>\AppData\Local\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ; The version is taken from the "vX.Y.Z" git tag in CI; locally it defaults to the
 ; value below. Keep it in sync with VERSION in server.py.
@@ -32,6 +32,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
+SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}
 CloseApplications=yes
