@@ -31,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import qr
+import updates
 
 # Pillow is OPTIONAL: when installed, the screen stream uses JPEG (much faster
 # and lighter). Otherwise the stream uses the built-in PNG encoder and is slower.
@@ -39,10 +40,16 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.11"
+VERSION = "1.12"
 IS_WINDOWS = os.name == "nt"
-ROOT = Path(__file__).resolve().parent
-STATIC_DIR = ROOT / "static"
+
+# When frozen with PyInstaller, data files live in the temporary bundle folder
+# (sys._MEIPASS) while config.json and mando.log stay next to the .exe so they
+# survive updates. Running from source, both point at the project folder.
+FROZEN = bool(getattr(sys, "frozen", False))
+ROOT = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", ROOT))
+STATIC_DIR = BUNDLE_DIR / "static"
 LOG_PATH = ROOT / "mando.log"
 CONFIG_PATH = Path(os.environ.get("MANDO_CONFIG") or (ROOT / "config.json"))
 
@@ -275,6 +282,8 @@ def default_config() -> dict:
         "stream_width": 1280,
         "stream_quality": 70,
         "stream_requests_per_minute": 3600,
+        "check_updates": True,
+        "update_repo": updates.DEFAULT_REPO,
     }
 
 
@@ -468,7 +477,8 @@ def _enumerate_windows() -> list[str]:
     return titles
 
 
-def full_status(cfg: dict, power_state: "PowerState") -> dict:
+def full_status(cfg: dict, power_state: "PowerState",
+                update_checker: "updates.UpdateChecker | None" = None) -> dict:
     data = {
         "ok": True,
         "version": VERSION,
@@ -488,6 +498,7 @@ def full_status(cfg: dict, power_state: "PowerState") -> dict:
         },
         "actions": list(AVAILABLE_ACTIONS),
         "apps": [{"id": a.get("id"), "name": a.get("name")} for a in cfg.get("apps", [])],
+        "update_available": bool(update_checker.available) if update_checker else False,
     }
     if cfg.get("safe_mode"):
         data["actions"] = [
@@ -1267,6 +1278,11 @@ class PhonemoteServer(ThreadingHTTPServer):
         super().__init__(address, handler)
         self.cfg = cfg
         self.power = PowerState()
+        self.updates = updates.UpdateChecker(
+            VERSION,
+            repo=str(cfg.get("update_repo") or updates.DEFAULT_REPO),
+            enabled=bool(cfg.get("check_updates", True)),
+        )
         self._limits: dict[tuple[str, str], collections.deque] = {}
         self._limits_lock = threading.Lock()
         self._screenshot_cache: dict[object, dict] = {}
@@ -1392,7 +1408,12 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 self._json(200, {"ok": True, "version": VERSION})
             elif path == "/api/status":
                 self.server.power.clear_if_expired()
-                self._json(200, full_status(self.server.cfg, self.server.power))
+                self._json(200, full_status(self.server.cfg, self.server.power,
+                                             self.server.updates))
+            elif path == "/api/update":
+                force = (self._query().get("force") or "").strip().lower()
+                self._json(200, {"ok": True,
+                                 **self.server.updates.check(force=force in ("1", "true", "yes"))})
             elif path == "/api/screenshot":
                 monitor = self._requested_monitor()
                 width = _int_clamped(self._query().get("width"), 320, 1600, 1600)
@@ -1543,10 +1564,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--dry-run", action="store_true",
                         help="do not run real actions (testing)")
+    parser.add_argument("--hide-console", action="store_true",
+                        help=argparse.SUPPRESS)  # used by the Windows installer at logon
     args = parser.parse_args(argv)
 
     if args.dry_run:
         os.environ["MANDO_DRY_RUN"] = "1"
+
+    if getattr(args, "hide_console", False) and IS_WINDOWS:
+        try:
+            ctypes.windll.user32.ShowWindow(
+                ctypes.windll.kernel32.GetConsoleWindow(), 0)
+        except (AttributeError, OSError):
+            pass
 
     cfg = load_config(args.config)
 
@@ -1582,6 +1612,16 @@ def main(argv: list[str] | None = None) -> int:
         print("  DRY-RUN: real actions are not executed.")
     print("  CTRL+C to stop.")
     print()
+
+    if cfg.get("check_updates", True):
+        def announce_update() -> None:
+            server.updates.check()
+            info = server.updates.snapshot()
+            if info["available"] and info["latest"]:
+                print(f"  Update available: v{info['latest']} "
+                      f"(you have v{VERSION}) -> {info['url'] or 'see the Releases page'}")
+                print()
+        threading.Thread(target=announce_update, daemon=True).start()
 
     try:
         server.serve_forever()

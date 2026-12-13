@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.11
+# Phonemote HTTP API — v1.12
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -16,6 +16,10 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 - Command line: `--config PATH`, `--host`, `--port`, `--dry-run`.
 - On startup the console prints the access URL and an ASCII QR code. No browser is
   opened automatically: the phone scans the QR (or opens the printed link).
+- When `check_updates` is true (the default), a background thread asks the public
+  GitHub Releases API once and prints an "Update available" line if a newer tag
+  exists. Set `"check_updates": false` to disable it; `update_repo` selects the
+  GitHub repository (default `MateoNova/Phonemote`). Nothing else leaves the PC.
 
 ## Authentication
 
@@ -28,7 +32,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.11"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.12"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -48,7 +52,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.11",
+  "ok": true, "version": "1.12",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -66,13 +70,37 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
               "scroll_start","scroll_stop","click","double_click","mouse_down",
               "mouse_up","move_mouse_at","click_at","mouse_down_at","mouse_up_at",
               "key","type_text"],
-  "apps": [{"id": "chrome", "name": "Chrome"}]
+  "apps": [{"id": "chrome", "name": "Chrome"}],
+  "update_available": false
 }
 ```
 
 Unknown fields → `null` (never an exception). `windows` holds at most 12 non-empty
 unique titles. `monitors` is always a list sorted by `index` (1..n); with no monitor information (non-Windows or an enumeration error) it is `[]`. `cursor` is the mouse position in virtual-desktop pixels (the phone uses it to draw its cursor map); in dry-run mode the server keeps a virtual cursor and updates it from `move_mouse`/`move_mouse_at`/`click_at`/`mouse_down_at`/`mouse_up_at`. `shutdown_pending` reflects a pending `shutdown /a`: the server keeps its own
-pending state when it launches a shutdown.
+pending state when it launches a shutdown. `update_available` is true when the
+last update check found a newer release than the running server; it is false until
+that check finishes, when updates are disabled, or when GitHub is unreachable.
+
+## GET /api/update[?t=TOKEN][&force=1] → 200 JSON
+
+```json
+{
+  "ok": true, "enabled": true, "current": "1.12", "latest": "1.13.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.13.0",
+  "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
+  "error": null
+}
+```
+
+- The server asks `https://api.github.com/repos/<update_repo>/releases/latest`
+  (stdlib `urllib`, no dependencies, no telemetry) and compares the release tag
+  with `VERSION`. Results are cached for one hour; a failed request is retried
+  after five minutes. `force=1` ignores the cache (the Settings button uses it).
+- `enabled` is false when `check_updates` is false in the config. `error` is a short
+  exception name (or null) and never breaks the server. `latest`/`url` are null
+  when no release could be read. `MANDO_UPDATE_URL` (environment) overrides the API
+  URL, which is handy for tests and offline mirrors.
+- Requires the token like every other `/api/*` route.
 
 ## POST /api/action
 
@@ -186,6 +214,7 @@ piles up.
 phonemote/
   server.py              # backend
   qr.py                  # pure-Python QR generator
+  updates.py             # GitHub Releases update check (stdlib urllib)
   config.example.json    # sample configuration (no secrets)
   static/index.html      # web UI
   static/app.css         # web UI

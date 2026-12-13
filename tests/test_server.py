@@ -20,6 +20,7 @@ os.environ["MANDO_DRY_RUN"] = "1"  # never touch real power state
 
 import server  # noqa: E402
 import qr  # noqa: E402
+import updates  # noqa: E402
 
 TOKEN = "test-token-123456"
 
@@ -716,3 +717,218 @@ class TestStreamImage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class FakeRelease:
+    """Minimal stand-in for the JSON payload of the GitHub Releases API."""
+
+    def __init__(self, tag: str = "v1.13.0", url: str = "https://example.test/release") -> None:
+        self.payload = {
+            "tag_name": tag,
+            "html_url": url,
+            "published_at": "2026-12-13T20:00:00Z",
+            "prerelease": False,
+        }
+        self.requests: list = []
+
+
+def fake_fetcher(release: FakeRelease | Exception):
+    def fetch(repo: str) -> dict:
+        if isinstance(release, Exception):
+            raise release
+        release.requests.append(repo)
+        return {
+            "tag": release.payload["tag_name"],
+            "url": release.payload["html_url"],
+            "published_at": release.payload["published_at"],
+            "prerelease": release.payload["prerelease"],
+        }
+
+    return fetch
+
+
+class TestUpdateChecker(unittest.TestCase):
+    def test_compare_versions(self):
+        cases = [
+            ("1.12", "1.12", 0),
+            ("1.12", "1.13", -1),
+            ("1.13", "1.12", 1),
+            ("v1.12.0", "1.12", 0),
+            ("1.99", "1.100", -1),
+            ("2.0", "1.99", 1),
+            ("1.12", "1.12.1", -1),
+        ]
+        for left, right, expected in cases:
+            with self.subTest(left=left, right=right):
+                self.assertEqual(updates.compare_versions(left, right), expected)
+
+    def test_version_tuple(self):
+        self.assertEqual(updates.version_tuple("v1.12.3"), (1, 12, 3))
+        self.assertEqual(updates.version_tuple(" 1.12 "), (1, 12))
+        self.assertIsNone(updates.version_tuple("latest"))
+        self.assertIsNone(updates.version_tuple(None))
+        with self.assertRaises(ValueError):
+            updates.compare_versions("one", "1.0")
+
+    def test_reports_newer_release(self):
+        release = FakeRelease("v1.13.0")
+        checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(release))
+        result = checker.check()
+        self.assertTrue(result["available"])
+        self.assertEqual(result["latest"], "1.13.0")
+        self.assertEqual(result["url"], "https://example.test/release")
+        self.assertIsNone(result["error"])
+        self.assertIsNotNone(result["checked_at"])
+        self.assertTrue(checker.available)
+
+    def test_up_to_date_and_older_releases(self):
+        for tag in ("v1.12.0", "v1.11.9"):
+            with self.subTest(tag=tag):
+                checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(FakeRelease(tag)))
+                result = checker.check()
+                self.assertFalse(result["available"])
+                self.assertIsNone(result["error"])
+
+    def test_network_failure_is_safe(self):
+        release = OSError("offline")
+        checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(release))
+        result = checker.check()
+        self.assertFalse(result["available"])
+        self.assertEqual(result["error"], "OSError")
+        self.assertEqual(result["current"], "1.12")
+        self.assertEqual(result["latest"], None)
+
+    def test_result_is_cached_and_force_refreshes(self):
+        release = FakeRelease("v1.13.0")
+        checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(release))
+        checker.check()
+        checker.check()
+        self.assertEqual(len(release.requests), 1)
+        checker.check(force=True)
+        self.assertEqual(len(release.requests), 2)
+
+    def test_disabled_checker_never_calls_network(self):
+        def boom(repo: str) -> dict:
+            raise AssertionError("network must not be used")
+
+        checker = updates.UpdateChecker("1.12", enabled=False, fetcher=boom)
+        result = checker.check(force=True)
+        self.assertFalse(result["enabled"])
+        self.assertFalse(result["available"])
+
+    def test_fetch_latest_release_parses_response(self):
+        import json as _json
+
+        class FakeResponse:
+            def __init__(self, payload: bytes) -> None:
+                self.payload = payload
+                self.status = 200
+
+            def read(self) -> bytes:
+                return self.payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        seen: dict = {}
+
+        def fake_urlopen(request, timeout=None):
+            seen["url"] = request.full_url
+            seen["accept"] = request.get_header("Accept")
+            seen["ua"] = request.get_header("User-agent")
+            return FakeResponse(_json.dumps({
+                "tag_name": "v9.0.0",
+                "html_url": "https://example.test/releases/v9.0.0",
+                "published_at": "2026-12-13T20:00:00Z",
+                "prerelease": True,
+            }).encode("utf-8"))
+
+        original = updates.urllib.request.urlopen
+        updates.urllib.request.urlopen = fake_urlopen
+        try:
+            release = updates.fetch_latest_release("someone/repo")
+        finally:
+            updates.urllib.request.urlopen = original
+
+        self.assertEqual(release["tag"], "v9.0.0")
+        self.assertEqual(release["url"], "https://example.test/releases/v9.0.0")
+        self.assertTrue(release["prerelease"])
+        self.assertIn("/repos/someone/repo/releases/latest", seen["url"])
+        self.assertEqual(seen["ua"], "Phonemote-update-check")
+
+
+    def test_env_variable_overrides_api_url(self):
+        import json as _json
+
+        class FakeResponse:
+            def read(self) -> bytes:
+                return _json.dumps({"tag_name": "v9.0.0"}).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        seen: dict = {}
+
+        def fake_urlopen(request, timeout=None):
+            seen["url"] = request.full_url
+            return FakeResponse()
+
+        original = updates.urllib.request.urlopen
+        previous = os.environ.get("MANDO_UPDATE_URL")
+        updates.urllib.request.urlopen = fake_urlopen
+        os.environ["MANDO_UPDATE_URL"] = "http://127.0.0.1:9/latest"
+        try:
+            updates.fetch_latest_release("any/repo")
+        finally:
+            updates.urllib.request.urlopen = original
+            if previous is None:
+                os.environ.pop("MANDO_UPDATE_URL", None)
+            else:
+                os.environ["MANDO_UPDATE_URL"] = previous
+        self.assertEqual(seen["url"], "http://127.0.0.1:9/latest")
+
+
+class TestUpdateApi(unittest.TestCase):
+    def setUp(self) -> None:
+        self.release = FakeRelease("v1.13.0")
+        self.server = RunningServer(check_updates=True)
+        self.server.srv.updates = updates.UpdateChecker(
+            self.server.srv.updates.current, fetcher=fake_fetcher(self.release))
+
+    def tearDown(self) -> None:
+        self.server.stop()
+
+    def test_update_endpoint_requires_token(self):
+        status, content, _ = self.server.request("GET", "/api/update", token=None)
+        self.assertEqual(status, 401)
+
+    def test_update_endpoint_reports_release(self):
+        status, data = self.server.get_json("/api/update")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["ok"])
+        self.assertTrue(data["available"])
+        self.assertEqual(data["latest"], "1.13.0")
+        self.assertEqual(data["current"], server.VERSION)
+        self.assertEqual(data["url"], "https://example.test/release")
+
+    def test_update_endpoint_force_refreshes(self):
+        self.server.get_json("/api/update")
+        self.server.get_json("/api/update?force=1")
+        self.assertEqual(len(self.release.requests), 2)
+
+    def test_status_includes_update_available(self):
+        self.server.get_json("/api/update")
+        status, data = self.server.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertTrue(data["update_available"])
+        self.assertEqual(data["version"], server.VERSION)
+
+
+if __name__ == "__main__":
+    unittest.main()
