@@ -51,13 +51,13 @@ Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "CONTRACT.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "Open the Phonemote console (shows the phone link and QR code)"
+Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Comment: "Open the Phonemote window (phone link and QR code)"
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Tasks: desktopicon
-Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "--hide-console"; Comment: "Start Phonemote at sign-in"; Tasks: autostart
+Name: "{userstartup}\{#AppName}"; Filename: "{app}\{#AppExeName}"; Parameters: "--background"; Comment: "Start Phonemote at sign-in (window hidden)"; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#AppExeName}"; Description: "Launch Phonemote (the console shows the phone link and QR code)"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppExeName}"; Description: "Launch Phonemote (the window shows the phone link and QR code)"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; The generated configuration (token, settings) is kept on uninstall so a

@@ -1655,7 +1655,33 @@ def _start_alerts(server: PhonemoteServer, quiet: bool = False) -> None:
             print()
 
 
+def _setup_frozen_stdio() -> None:
+    """Give the windowed .exe usable stdout/stderr.
+
+    The packaged app is built without a console, so sys.stdout and sys.stderr
+    are None and every print() would fail. Attach to the parent console when
+    launching from a terminal (so --console keeps working) and otherwise append
+    to phonemote.log next to the executable.
+    """
+    if not FROZEN or sys.stdout is not None:
+        return
+    if IS_WINDOWS:
+        try:
+            if ctypes.windll.kernel32.AttachConsole(-1):
+                console = open("CONOUT$", "w", encoding="utf-8", errors="replace")
+                sys.stdout = sys.stderr = console
+                return
+        except (AttributeError, OSError):
+            pass
+    try:
+        fallback = open(ROOT / "phonemote.log", "a", encoding="utf-8")
+    except OSError:
+        fallback = open(os.devnull, "w", encoding="utf-8")
+    sys.stdout = sys.stderr = fallback
+
+
 def main(argv: list[str] | None = None) -> int:
+    _setup_frozen_stdio()
     parser = argparse.ArgumentParser(description="Phonemote: PC remote control")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)
     parser.add_argument("--host", default=None)

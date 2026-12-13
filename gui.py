@@ -171,6 +171,7 @@ class _Window:
     def _set_icon(self, root) -> None:
         """Use the app icon in the title bar and the task bar."""
         try:
+            tk = _tk_imports()
             from server import BUNDLE_DIR
             icon_path = BUNDLE_DIR / "assets" / "icon-256.png"
             if not icon_path.is_file():
@@ -179,7 +180,7 @@ class _Window:
                 return
             self._icon = tk.PhotoImage(master=root, file=str(icon_path))
             root.iconphoto(True, self._icon)
-        except (OSError, tk.TclError, ImportError):
+        except (OSError, ImportError):
             return
 
     # -- widget helpers -----------------------------------------------------
