@@ -13,7 +13,7 @@ const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
 
 // Remote joystick.
 const JOYSTICK_DEAD_ZONE = 0.18;  // fraction of the radius that is ignored at the center
-const JOYSTICK_MAX_SPEED = 26;    // cursor pixels per frame at full deflection
+const JOYSTICK_MAX_SPEED = 26;    // cursor pixels per frame, constant past the dead zone
 const POINTER_LIMIT = 2000;       // contract cap for dx/dy
 const MAX_POINTER_IN_FLIGHT = 3;  // unresolved mouse requests at most
 
@@ -626,8 +626,8 @@ function updateActionButtons(data) {
 
   $$('[data-action]').forEach((button) => {
     const action = button.dataset.action;
-    if (['move_mouse', 'click', 'scroll', 'double_click', 'media'].indexOf(action) !== -1) {
-      // Mouse, scroll and media keys are not announced in `actions`; they are always allowed.
+    if (['move_mouse', 'click', 'double_click', 'media'].indexOf(action) !== -1) {
+      // Mouse and media keys are not announced in `actions`; they are always allowed.
       button.disabled = false;
       return;
     }
@@ -766,7 +766,7 @@ function onActionClick(event) {
   cancelConfirmation(button);
   const action = button.dataset.action;
   // Mouse buttons act on the cursor: send any movement still pending first.
-  if (action === 'click' || action === 'double_click' || action === 'scroll') {
+  if (action === 'click' || action === 'double_click') {
     flushPointer();
   }
   runAction(action, buttonParams(button));
@@ -860,14 +860,11 @@ function initJoystick() {
   window.addEventListener('blur', stopJoystick);
 }
 
-/* Collapsible controller help: remembers whether it was open. */
+/* Collapsible extras (air mode and help), collapsed by default so it never
+   pushes the remote layout around. It still remembers the user's choice. */
 function initJoystickHelp() {
   const stored = readPreference(JOYSTICK_HELP_KEY);
-  if (stored === 'open') {
-    el.joystickHelp.open = true;
-  } else if (stored === 'closed') {
-    el.joystickHelp.open = false;
-  }
+  el.joystickHelp.open = stored === 'open';
   el.joystickHelp.addEventListener('toggle', () => {
     savePreference(JOYSTICK_HELP_KEY, el.joystickHelp.open ? 'open' : 'closed');
   });
@@ -940,8 +937,9 @@ function moveKnob(event) {
     'translate(calc(-50% + ' + knobDx + 'px), calc(-50% + ' + knobDy + 'px))';
 }
 
-/* Once per animation frame: turns the deflection into cursor pixels.
-   The further the stick is pushed past the dead zone, the faster it goes. */
+/* Once per animation frame: turns the stick direction into cursor pixels.
+   Outside the dead zone the cursor always moves at the same constant speed,
+   so the stick feels like the old drag and not like an accelerating ramp. */
 function joystickFrame(now) {
   joystick.frame = 0;
   if (!joystick.held || !token) {
@@ -951,16 +949,14 @@ function joystickFrame(now) {
   joystick.lastTime = now;
 
   const magnitude = Math.min(1, Math.hypot(joystick.nx, joystick.ny));
-  const deflection = magnitude > JOYSTICK_DEAD_ZONE
-    ? (magnitude - JOYSTICK_DEAD_ZONE) / (1 - JOYSTICK_DEAD_ZONE)
-    : 0;
-  if (deflection > 0) {
-    const speedFactor = Math.pow(deflection, 1.5);
+  if (magnitude > JOYSTICK_DEAD_ZONE) {
+    // Constant speed in the stick direction (normalized, so diagonals do not
+    // move faster). Pushing farther does not change the speed.
     const ux = joystick.nx / magnitude;
     const uy = joystick.ny / magnitude;
     accumulatePointer(
-      ux * JOYSTICK_MAX_SPEED * speedFactor * elapsed,
-      uy * JOYSTICK_MAX_SPEED * speedFactor * elapsed
+      ux * JOYSTICK_MAX_SPEED * elapsed,
+      uy * JOYSTICK_MAX_SPEED * elapsed
     );
   }
   joystick.frame = window.requestAnimationFrame(joystickFrame);
@@ -1059,7 +1055,7 @@ function sendPointerMove(dx, dy) {
   }, 250);
 }
 
-/* Sends the pending movement right now (used before a click or scroll). */
+/* Sends the pending movement right now (used before a click). */
 function flushPointer() {
   if (pointerFrame) {
     window.cancelAnimationFrame(pointerFrame);

@@ -65,31 +65,6 @@
       <path d="M8.5 8.5l7 7"/>
       <path d="M15.5 8.5l-7 7"/>
     </symbol>
-    <symbol id="i-play" viewBox="0 0 24 24">
-      <path d="M8 5.5 19 12 8 18.5z"/>
-    </symbol>
-    <symbol id="i-previous" viewBox="0 0 24 24">
-      <path d="M6 5v14"/>
-      <path d="M19 6l-9 6 9 6z"/>
-    </symbol>
-    <symbol id="i-next" viewBox="0 0 24 24">
-      <path d="M18 5v14"/>
-      <path d="M5 6l9 6-9 6z"/>
-    </symbol>
-    <symbol id="i-volume-down" viewBox="0 0 24 24">
-      <path d="M4 9v6h4l5 4V5L8 9H4z"/>
-      <path d="M17 12h5"/>
-    </symbol>
-    <symbol id="i-volume-up" viewBox="0 0 24 24">
-      <path d="M4 9v6h4l5 4V5L8 9H4z"/>
-      <path d="M17 12h5"/>
-      <path d="M19.5 9.5v5"/>
-    </symbol>
-    <symbol id="i-mute" viewBox="0 0 24 24">
-      <path d="M4 9v6h4l5 4V5L8 9H4z"/>
-      <path d="M17 9.5l5 5"/>
-      <path d="M22 9.5l-5 5"/>
-    </symbol>
     <symbol id="i-mouse" viewBox="0 0 24 24">
       <rect x="7" y="3" width="10" height="18" rx="5"/>
       <path d="M12 3v6"/>
@@ -285,97 +260,109 @@
         </dl>
       </section>
 
-      <!-- Remote tab: joystick, click pad and media/volume gamepad. -->
+      <!-- Remote tab: TV-remote body with a centered joystick and emoji buttons. -->
       <section id="view-screen" class="view" role="tabpanel" aria-labelledby="tab-screen" hidden>
-        <h2 class="section-title">Move the cursor</h2>
-        <p id="joystick-hint" class="joystick-hint">Drag the stick to move the PC cursor</p>
-        <div id="joystick" class="joystick" role="group"
-             aria-label="Joystick to move the PC cursor: drag the stick, and the further you push the faster the cursor moves">
-          <div id="joystick-knob" class="joystick-knob" aria-hidden="true">
-            <svg class="icon"><use href="#i-mouse"/></svg>
-          </div>
-        </div>
-
-        <h2 class="section-title">Click and scroll</h2>
-        <div class="pointer-pad" role="group" aria-label="Mouse clicks and scrolling">
-          <button class="button pointer-button" type="button" data-action="click" data-button="left">Left click</button>
-          <button class="button pointer-button" type="button" data-action="click" data-button="right">Right click</button>
-          <button class="button pointer-button pointer-button--wide" type="button" data-action="double_click">Double click</button>
-          <button class="button pointer-button" type="button" data-action="scroll" data-dy="120">Scroll up</button>
-          <button class="button pointer-button" type="button" data-action="scroll" data-dy="-120">Scroll down</button>
-        </div>
-
-        <h2 class="section-title">Media and volume</h2>
-        <div class="gamepad" role="group" aria-label="Media and volume controls">
-          <div class="media-group" role="group" aria-label="Playback controls">
-            <button class="media-button" type="button" data-action="media" data-key="previous" aria-label="Previous track">
-              <svg class="icon" aria-hidden="true"><use href="#i-previous"/></svg>
-              <span class="media-label">Previous</span>
-            </button>
-            <button class="media-button featured" type="button" data-action="media" data-key="play_pause" aria-label="Play or pause">
-              <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
-              <span class="media-label">Play / Pause</span>
-            </button>
-            <button class="media-button" type="button" data-action="media" data-key="next" aria-label="Next track">
-              <svg class="icon" aria-hidden="true"><use href="#i-next"/></svg>
-              <span class="media-label">Next</span>
-            </button>
-          </div>
-          <div class="media-group" role="group" aria-label="Volume controls">
-            <button class="media-button" type="button" data-action="media" data-key="volume_down" aria-label="Volume down">
-              <svg class="icon" aria-hidden="true"><use href="#i-volume-down"/></svg>
-              <span class="media-label">Volume −</span>
-            </button>
-            <button class="media-button" type="button" data-action="media" data-key="mute" aria-label="Mute">
-              <svg class="icon" aria-hidden="true"><use href="#i-mute"/></svg>
-              <span class="media-label">Mute</span>
-            </button>
-            <button class="media-button" type="button" data-action="media" data-key="volume_up" aria-label="Volume up">
-              <svg class="icon" aria-hidden="true"><use href="#i-volume-up"/></svg>
-              <span class="media-label">Volume +</span>
-            </button>
-          </div>
-        </div>
-        <p class="note">The buttons control the PC's active window.</p>
-
-        <!-- Air mode (gyroscope). Hidden if the browser does not allow it. -->
-        <div id="air-mode" class="air-mode" hidden>
-          <div class="air-mode-header">
-            <div class="air-mode-text">
-              <p id="air-mode-title" class="air-mode-title">
-                Air mode
-                <span class="experimental-tag">experimental</span>
-              </p>
-              <p id="air-mode-note" class="note">Move your phone to move the PC cursor.</p>
+        <div class="remote-body">
+          <p id="joystick-hint" class="joystick-hint">Drag the stick to move the PC cursor</p>
+          <div id="joystick" class="joystick" role="group"
+               aria-label="Joystick to move the PC cursor: drag the stick in the direction you want the cursor to go">
+            <div id="joystick-knob" class="joystick-knob" aria-hidden="true">
+              <svg class="icon"><use href="#i-mouse"/></svg>
             </div>
-            <button id="air-mode-toggle" class="switch" type="button" role="switch"
-                    aria-checked="false" aria-labelledby="air-mode-title">
-              <span class="switch-knob" aria-hidden="true"></span>
-            </button>
           </div>
-          <div id="air-mode-controls" class="air-mode-controls" hidden>
-            <label class="sensitivity-row" for="air-sensitivity">
-              <span>Sensitivity</span>
-              <output id="air-sensitivity-value" for="air-sensitivity">1.2×</output>
-            </label>
-            <input id="air-sensitivity" type="range" min="0.5" max="3" step="0.1" value="1.2">
-            <button id="air-calibrate" class="button secondary" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-calibrate"/></svg>
-              Calibrate
-            </button>
-          </div>
-        </div>
 
-        <details id="joystick-help" class="help-details" open>
-          <summary>How to use the remote</summary>
-          <ul>
-            <li><strong>The stick:</strong> drag it to move the cursor. The direction you push is the direction the cursor goes, and the further you push, the faster it moves.</li>
-            <li><strong>Left click and Right click:</strong> click at the cursor's position.</li>
-            <li><strong>Double click:</strong> open files or folders with two quick clicks.</li>
-            <li><strong>Scroll up and Scroll down:</strong> scroll the window under the cursor.</li>
-            <li><strong>Media and volume:</strong> control what the PC is playing and its sound.</li>
-          </ul>
-        </details>
+          <!-- Left thumb: mouse buttons. Emoji only, labelled for screen readers. -->
+          <div class="remote-cluster remote-cluster--mouse" role="group" aria-label="Mouse buttons">
+            <button class="remote-key" type="button" data-action="click" data-button="left"
+                    aria-label="Left click" title="Left click">
+              <span class="remote-key-emoji" aria-hidden="true">👆</span>
+            </button>
+            <button class="remote-key" type="button" data-action="click" data-button="right"
+                    aria-label="Right click" title="Right click">
+              <span class="remote-key-emoji" aria-hidden="true">🖱️</span>
+            </button>
+            <button class="remote-key" type="button" data-action="double_click"
+                    aria-label="Double click" title="Double click">
+              <span class="remote-key-emoji" aria-hidden="true">👆👆</span>
+            </button>
+          </div>
+
+          <!-- Right thumb: playback and volume. -->
+          <div class="remote-cluster remote-cluster--media" role="group" aria-label="Media and volume buttons">
+            <div class="remote-key-row" role="group" aria-label="Playback">
+              <button class="remote-key" type="button" data-action="media" data-key="previous"
+                      aria-label="Previous track" title="Previous track">
+                <span class="remote-key-emoji" aria-hidden="true">⏮</span>
+              </button>
+              <button class="remote-key remote-key--featured" type="button" data-action="media" data-key="play_pause"
+                      aria-label="Play or pause" title="Play or pause">
+                <span class="remote-key-emoji" aria-hidden="true">⏯</span>
+              </button>
+              <button class="remote-key" type="button" data-action="media" data-key="next"
+                      aria-label="Next track" title="Next track">
+                <span class="remote-key-emoji" aria-hidden="true">⏭</span>
+              </button>
+            </div>
+            <div class="remote-key-row" role="group" aria-label="Volume">
+              <button class="remote-key" type="button" data-action="media" data-key="volume_down"
+                      aria-label="Volume down" title="Volume down">
+                <span class="remote-key-emoji" aria-hidden="true">🔉</span>
+              </button>
+              <button class="remote-key" type="button" data-action="media" data-key="volume_up"
+                      aria-label="Volume up" title="Volume up">
+                <span class="remote-key-emoji" aria-hidden="true">🔊</span>
+              </button>
+              <button class="remote-key" type="button" data-action="media" data-key="mute"
+                      aria-label="Mute" title="Mute">
+                <span class="remote-key-emoji" aria-hidden="true">🔇</span>
+              </button>
+            </div>
+          </div>
+          <p class="note remote-note">The buttons control the PC's active window.</p>
+
+          <!-- Air mode and help, collapsed so they never push the remote around. -->
+          <details id="joystick-help" class="help-details remote-extras">
+            <summary>Air mode and help</summary>
+
+            <!-- Air mode (gyroscope). Hidden if the browser does not allow it. -->
+            <div id="air-mode" class="air-mode" hidden>
+              <div class="air-mode-header">
+                <div class="air-mode-text">
+                  <p id="air-mode-title" class="air-mode-title">
+                    Air mode
+                    <span class="experimental-tag">experimental</span>
+                  </p>
+                  <p id="air-mode-note" class="note">Move your phone to move the PC cursor.</p>
+                </div>
+                <button id="air-mode-toggle" class="switch" type="button" role="switch"
+                        aria-checked="false" aria-labelledby="air-mode-title">
+                  <span class="switch-knob" aria-hidden="true"></span>
+                </button>
+              </div>
+              <div id="air-mode-controls" class="air-mode-controls" hidden>
+                <label class="sensitivity-row" for="air-sensitivity">
+                  <span>Sensitivity</span>
+                  <output id="air-sensitivity-value" for="air-sensitivity">1.2×</output>
+                </label>
+                <input id="air-sensitivity" type="range" min="0.5" max="3" step="0.1" value="1.2">
+                <button id="air-calibrate" class="button secondary" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-calibrate"/></svg>
+                  Calibrate
+                </button>
+              </div>
+            </div>
+
+            <div class="remote-help">
+              <ul>
+                <li><strong>The stick:</strong> drag it to move the cursor. It always moves at a steady speed in the direction you push.</li>
+                <li><strong>Left click and Right click:</strong> click at the cursor's position.</li>
+                <li><strong>Double click:</strong> open files or folders with two quick clicks.</li>
+                <li><strong>Media and volume:</strong> control what the PC is playing and its sound.</li>
+                <li><strong>Keyboard:</strong> the keyboard button opens a panel to type on the PC.</li>
+              </ul>
+            </div>
+          </details>
+        </div>
       </section>
 
       <!-- Mirror tab: live PC screen and absolute touch. -->
