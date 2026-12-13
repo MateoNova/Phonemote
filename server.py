@@ -39,7 +39,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.7"
+VERSION = "1.8"
 IS_WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
@@ -79,6 +79,7 @@ MEDIA_KEYS = {
 MOUSE_BUTTONS = {
     "left": (0x0002, 0x0004),    # MOUSEEVENTF_LEFTDOWN / LEFTUP
     "right": (0x0008, 0x0010),   # MOUSEEVENTF_RIGHTDOWN / RIGHTUP
+    "middle": (0x0020, 0x0040),  # MOUSEEVENTF_MIDDLEDOWN / MIDDLEUP
 }
 
 # Special keys of the mirror keyboard: name -> virtual-key code (VK).

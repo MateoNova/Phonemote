@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.7
+# Phonemote HTTP API — v1.8
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -28,7 +28,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.7"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.8"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -48,7 +48,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.7",
+  "ok": true, "version": "1.8",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -97,14 +97,14 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `screenshot` | `monitor` (optional), `width` (optional) | `{"ok":true,"png_base64":"..."}` (max 1600 px wide, compressed PNG) |
 | `move_mouse` | `dx`, `dy` (-3000..3000) | relative ctypes SetCursorPos |
 | `scroll` | `dy` (-2000..2000) | vertical wheel: `dy>0` scrolls up, `dy<0` scrolls down (1 unit = 1 notch = 120) |
-| `click` | `button`: `left`\|`right` | SendInput mouse (press and release) |
-| `double_click` | `button`: `left`\|`right` (default `left`) | two SendInput press/release pairs with 50 ms between them |
-| `mouse_down` | `button`: `left`\|`right` | SendInput mouse, button down (for dragging) |
-| `mouse_up` | `button`: `left`\|`right` | SendInput mouse, button up |
+| `click` | `button`: `left`\|`right`\|`middle` | SendInput mouse (press and release) |
+| `double_click` | `button`: `left`\|`right`\|`middle` (default `left`) | two SendInput press/release pairs with 50 ms between them |
+| `mouse_down` | `button`: `left`\|`right`\|`middle` | SendInput mouse, button down (for dragging) |
+| `mouse_up` | `button`: `left`\|`right`\|`middle` | SendInput mouse, button up |
 | `move_mouse_at` | `monitor` (1..n), `nx`,`ny` (0..1) | moves the cursor to an absolute position in that monitor (tapping on the mirrored screen) |
-| `click_at` | `monitor`, `nx`, `ny`, `button` | moves and clicks at that absolute position |
-| `mouse_down_at` | `monitor`, `nx`, `ny`, `button` | moves and presses (drag) at that position |
-| `mouse_up_at` | `monitor`, `nx`, `ny`, `button` | moves and releases at that position |
+| `click_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and clicks at that absolute position |
+| `mouse_down_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and presses (drag) at that position |
+| `mouse_up_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and releases at that position |
 | `key` | `key`: `enter`\|`tab`\|`escape`\|`backspace`\|`delete`\|`left`\|`right`\|`up`\|`down`\|`home`\|`end`\|`page_up`\|`page_down`\|`f1`..`f12` | SendInput with a virtual-key code (for the Mirror keyboard) |
 | `type_text` | `text` (≤ 500 chars) | SendInput unicode per character |
 

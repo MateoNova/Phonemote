@@ -331,9 +331,24 @@ class TestHttp(unittest.TestCase):
             status, data = self.s.action(action, button="left")
             self.assertEqual(status, 200, action)
             self.assertIn("dry-run", data["message"])
-        status, _ = self.s.action("mouse_down", button="middle")
+        status, _ = self.s.action("mouse_down", button="side")
         self.assertEqual(status, 400)
-        status, _ = self.s.action("click", button="middle")
+        status, _ = self.s.action("click", button="side")
+        self.assertEqual(status, 400)
+
+    def test_middle_button(self):
+        for action, message in (
+            ("click", "click middle"),
+            ("mouse_down_at", "mouse_down_at middle"),
+            ("mouse_up_at", "mouse_up_at middle"),
+        ):
+            kwargs = {"button": "middle"}
+            if action.endswith("_at"):
+                kwargs.update(monitor=1, nx=0.5, ny=0.5)
+            status, data = self.s.action(action, **kwargs)
+            self.assertEqual(status, 200, action)
+            self.assertIn(message, data["message"])
+        status, _ = self.s.action("click", button="side")
         self.assertEqual(status, 400)
 
     def test_double_click(self):
@@ -347,7 +362,7 @@ class TestHttp(unittest.TestCase):
         self.assertIn("double_click", info["actions"])
 
     def test_double_click_invalid_button(self):
-        status, _ = self.s.action("double_click", button="middle")
+        status, _ = self.s.action("double_click", button="side")
         self.assertEqual(status, 400)
 
     def test_screenshot_specific_monitor(self):
@@ -598,7 +613,7 @@ class TestStream(unittest.TestCase):
         self.assertEqual(status, 400)
         status, _ = self.s.action("click_at", monitor=1, nx=1.5, ny=0.5)
         self.assertEqual(status, 400)
-        status, _ = self.s.action("click_at", monitor=1, nx=0.5, ny=0.5, button="middle")
+        status, _ = self.s.action("click_at", monitor=1, nx=0.5, ny=0.5, button="side")
         self.assertEqual(status, 400)
         status, _ = self.s.action("click_at", monitor=1)
         self.assertEqual(status, 400)
