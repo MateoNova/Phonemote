@@ -26,10 +26,13 @@ const SCROLL_STEP_PX = 16;        // finger pixels per wheel notch
 const SCROLL_NOTCH = 120;         // wheel units per notch (contract)
 const SCROLL_THROTTLE_MS = 60;    // minimum time between scroll requests
 
-// Remote rocker: hold starts a server-side 60 Hz scroll loop. The Scroll speed
-// setting maps to the loop speed the PC understands (1..10).
-const SCROLL_SPEED_LEVELS = { slow: 2, standard: 5, fast: 8 };
-const SCROLL_HOLD_DELAY_MS = 140; // press longer than this starts the continuous loop
+// Remote scroll bar: dragging its thumb hands the scrolling over to the PC's
+// wheel loop (scroll_start / scroll_stop). The Scroll speed setting scales the
+// computed speed; the middle of the groove is a dead zone.
+const SCROLL_DEAD_ZONE = 0.08;      // fraction of travel ignored around the centre
+const SCROLL_HOLD_DELAY_MS = 140;   // press longer than this becomes a drag
+const SCROLL_TAP_MOVE_PX = 6;       // finger movement that turns a press into a drag
+const SCROLL_SPEED_FACTOR = { slow: 0.5, standard: 1, fast: 1.5 };
 
 // Settings defaults.
 const SETTINGS_DEFAULTS = {
@@ -38,7 +41,7 @@ const SETTINGS_DEFAULTS = {
   fineFactor: 0.25,        // multiplier while Precision is on
   mirrorQuality: 70,       // base JPEG quality of the mirror stream
   mirrorWidth: 1280,       // base width of the mirror stream
-  scrollSpeed: 'standard', // rocker repeat rate: slow | standard | fast
+  scrollSpeed: 'standard', // scroll bar speed multiplier: slow | standard | fast
   vibration: true,
   wakeLock: true
 };
@@ -407,7 +410,7 @@ function init() {
 
   // Touchpad, air mode, QR card and preferences.
   initTrackpad();
-  initScrollRocker();
+  initScrollBar();
   initCursorMap();
   initRemoteHelp();
   initAirMode();
@@ -854,17 +857,6 @@ function onActionClick(event) {
   }
   cancelConfirmation(button);
   const action = button.dataset.action;
-  // The rocker sends its first notch on pointerdown and keeps sending while
-  // held; a real click would duplicate it. Synthetic clicks (tests, assistive
-  // tech) still move exactly one notch.
-  if (button.dataset.rocker === 'yes') {
-    if (button.dataset.pointerHandled === 'yes') {
-      delete button.dataset.pointerHandled;
-      return;
-    }
-    sendScrollNotch(Number(button.dataset.dy) < 0 ? -1 : 1);
-    return;
-  }
   // Mouse buttons act on the cursor: send any movement still pending first.
   if (action === 'click' || action === 'double_click') {
     flushPointer();
@@ -1000,95 +992,230 @@ function trackpadIgnored() {
   return !token || mirror.keyboardOpen;
 }
 
-/* ---------- Remote rocker: tap = one notch, hold = server-side scroll loop ---------- */
+/* ---------- Remote scroll bar: drag = server-side scroll loop, tap = one notch ---------- */
 
-const scrollHold = {
-  active: false,   // a pointer is currently down on a rocker button
-  started: false,  // the 140 ms hold fired and scroll_start was sent
-  button: null,
-  direction: 1,
+const scrollBar = {
+  element: null,
+  thumb: null,
+  pointerId: null,
+  dragging: false,
+  holdFired: false, // the press became a drag, so a scroll loop may run
+  startY: 0,
+  lastY: 0,
+  offset: 0,
+  startTime: 0,
   timer: null,
-  startPromise: null
+  direction: 0, // +1 up, -1 down, 0 = no loop
+  speed: 0,
+  started: false, // a scroll_start was sent and still needs a scroll_stop
+  startPromise: null,
+  lastSentAt: 0,
+  sendTimer: null
 };
 
-function scrollSpeedLevel() {
-  return SCROLL_SPEED_LEVELS[settings.scrollSpeed] || SCROLL_SPEED_LEVELS.standard;
-}
-
-function initScrollRocker() {
-  $$('[data-rocker="yes"]').forEach((button) => {
-    button.addEventListener('pointerdown', (event) => startScrollHold(button, event));
-    // A long press on a phone must not open the context menu.
-    button.addEventListener('contextmenu', (event) => event.preventDefault());
-  });
-  // Release anywhere: finger slid off the button, page hidden, window blurred.
-  window.addEventListener('pointerup', stopScrollHold);
-  window.addEventListener('pointercancel', stopScrollHold);
-  window.addEventListener('blur', stopScrollHold);
+function initScrollBar() {
+  scrollBar.element = $('#scroll-bar');
+  scrollBar.thumb = $('#scroll-thumb');
+  if (!scrollBar.element || !scrollBar.thumb) {
+    return;
+  }
+  scrollBar.element.addEventListener('pointerdown', onScrollBarDown);
+  scrollBar.element.addEventListener('pointermove', onScrollBarMove);
+  scrollBar.element.addEventListener('pointerup', onScrollBarUp);
+  scrollBar.element.addEventListener('pointercancel', onScrollBarUp);
+  scrollBar.element.addEventListener('lostpointercapture', onScrollBarUp);
+  // Pressing and holding must not open the context menu on touch screens.
+  scrollBar.element.addEventListener('contextmenu', (event) => event.preventDefault());
+  // Safety stops: leaving the page, locking the phone, restoring the page.
+  window.addEventListener('blur', stopScrollBar);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') {
-      stopScrollHold();
+      stopScrollBar();
     }
   });
+  window.addEventListener('pageshow', stopScrollBar);
 }
 
-function startScrollHold(button, event) {
+/* Pointer y -> position in -1..1, where 0 is the middle of the groove. */
+function scrollOffsetAt(clientY) {
+  const element = scrollBar.element;
+  const rect = element.getBoundingClientRect();
+  const halfThumb = scrollBar.thumb.offsetHeight / 2;
+  const travel = rect.height / 2 - halfThumb;
+  if (travel <= 0) {
+    return 0;
+  }
+  const y = Math.min(rect.bottom - halfThumb, Math.max(rect.top + halfThumb, clientY));
+  return Math.max(-1, Math.min(1, (y - (rect.top + rect.height / 2)) / travel));
+}
+
+/* Move the thumb; the CSS transition springs it home when dragging ends. */
+function setScrollThumb(offset) {
+  const rect = scrollBar.element.getBoundingClientRect();
+  const travel = rect.height / 2 - scrollBar.thumb.offsetHeight / 2;
+  const shift = Math.max(-travel, Math.min(travel, offset * travel));
+  scrollBar.thumb.style.top = 'calc(50% + ' + shift.toFixed(1) + 'px)';
+}
+
+function onScrollBarDown(event) {
+  if (event.pointerType === 'mouse' && event.button !== 0) {
+    return; // only the primary button drags
+  }
   if (trackpadIgnored()) {
     return; // signed out or typing: no scrolling
   }
   event.preventDefault();
-  button.dataset.pointerHandled = 'yes'; // the click that follows must not resend it
-  stopScrollHold(); // a new press replaces any loop that is still running
-  scrollHold.active = true;
-  scrollHold.started = false;
-  scrollHold.button = button;
-  scrollHold.direction = Number(button.dataset.dy) < 0 ? -1 : 1;
-  button.dataset.holding = 'yes';
+  stopScrollBar(); // a new press replaces any loop that is still running
+  scrollBar.pointerId = event.pointerId;
+  scrollBar.dragging = true;
+  scrollBar.holdFired = false;
+  scrollBar.startY = event.clientY;
+  scrollBar.lastY = event.clientY;
+  scrollBar.offset = scrollOffsetAt(event.clientY);
+  scrollBar.startTime = performance.now();
+  scrollBar.element.dataset.dragging = 'yes';
+  try {
+    scrollBar.element.setPointerCapture(event.pointerId);
+  } catch (error) {
+    // Pointer capture is best effort (older WebViews).
+  }
+  setScrollThumb(scrollBar.offset);
   vibrate(6);
-  // Short press: the pointerup decides between a plain tap and a hold.
-  scrollHold.timer = window.setTimeout(startScrollLoop, SCROLL_HOLD_DELAY_MS);
+  // A quick tap stays a tap: the loop only starts after the delay or a drag.
+  scrollBar.timer = window.setTimeout(() => {
+    scrollBar.timer = null;
+    if (!scrollBar.dragging) {
+      return;
+    }
+    scrollBar.holdFired = true;
+    applyScrollBar(scrollOffsetAt(scrollBar.lastY));
+  }, SCROLL_HOLD_DELAY_MS);
 }
 
-/* Still held after the delay: hand the scrolling over to the PC's wheel loop. */
-function startScrollLoop() {
-  scrollHold.timer = null;
-  if (!scrollHold.active) {
+function onScrollBarMove(event) {
+  if (!scrollBar.dragging || event.pointerId !== scrollBar.pointerId) {
     return;
   }
-  scrollHold.started = true;
-  scrollHold.startPromise = sendScrollAction({
+  event.preventDefault();
+  scrollBar.lastY = event.clientY;
+  scrollBar.offset = scrollOffsetAt(event.clientY);
+  setScrollThumb(scrollBar.offset);
+  if (!scrollBar.holdFired && Math.abs(event.clientY - scrollBar.startY) > SCROLL_TAP_MOVE_PX) {
+    scrollBar.holdFired = true; // moved: this is a drag, not a tap
+    window.clearTimeout(scrollBar.timer);
+    scrollBar.timer = null;
+  }
+  if (scrollBar.holdFired) {
+    applyScrollBar(scrollBar.offset);
+  }
+}
+
+function onScrollBarUp(event) {
+  if (!scrollBar.dragging || event.pointerId !== scrollBar.pointerId) {
+    return;
+  }
+  scrollBar.lastY = event.clientY;
+  const offset = scrollOffsetAt(event.clientY);
+  const wasTap = !scrollBar.holdFired;
+  stopScrollBar(); // stops the loop (if any) and springs the thumb home
+  if (wasTap && Math.abs(offset) >= SCROLL_DEAD_ZONE) {
+    // Quick tap above the middle scrolls up, below scrolls down: one notch.
+    sendScrollNotch(offset < 0 ? 1 : -1);
+  }
+}
+
+/* Ends any drag/loop and springs the thumb back to the middle. */
+function stopScrollBar() {
+  window.clearTimeout(scrollBar.timer);
+  scrollBar.timer = null;
+  scrollBar.dragging = false;
+  scrollBar.holdFired = false;
+  scrollBar.offset = 0;
+  if (scrollBar.element) {
+    delete scrollBar.element.dataset.dragging;
+    if (scrollBar.pointerId !== null) {
+      try {
+        scrollBar.element.releasePointerCapture(scrollBar.pointerId);
+      } catch (error) {
+        // Already released.
+      }
+    }
+  }
+  scrollBar.pointerId = null;
+  if (scrollBar.thumb) {
+    scrollBar.thumb.style.top = '50%';
+  }
+  stopScrollLoop();
+}
+
+/* Stops the server loop if one was started; never waits for its response. */
+function stopScrollLoop() {
+  window.clearTimeout(scrollBar.sendTimer);
+  scrollBar.sendTimer = null;
+  scrollBar.direction = 0;
+  scrollBar.speed = 0;
+  updateScrollAria();
+  if (!scrollBar.started) {
+    return;
+  }
+  scrollBar.started = false;
+  const startPromise = scrollBar.startPromise;
+  scrollBar.startPromise = null;
+  // Wait for the scroll_start result so scroll_stop can never overtake it.
+  Promise.resolve(startPromise).then(() => sendScrollAction({ action: 'scroll_stop' }));
+}
+
+/* Turn the thumb offset into a loop direction and speed. */
+function applyScrollBar(offset) {
+  if (Math.abs(offset) < SCROLL_DEAD_ZONE) {
+    stopScrollLoop(); // dead zone: no scrolling
+    return;
+  }
+  const direction = offset < 0 ? 1 : -1;
+  const rawSpeed = Math.round(1 + 9 * Math.min(1, Math.abs(offset)));
+  const factor = SCROLL_SPEED_FACTOR[settings.scrollSpeed] || 1;
+  const speed = Math.max(1, Math.min(10, Math.round(rawSpeed * factor)));
+  if (direction === scrollBar.direction && speed === scrollBar.speed) {
+    return; // nothing changed: the running loop already has this speed
+  }
+  scrollBar.direction = direction;
+  scrollBar.speed = speed;
+  updateScrollAria();
+  scheduleScrollLoop();
+}
+
+/* At most one scroll_start per SCROLL_THROTTLE_MS; the server restarts its loop. */
+function scheduleScrollLoop() {
+  if (scrollBar.sendTimer) {
+    return; // a trailing send will pick up the latest direction/speed
+  }
+  const wait = Math.max(0, SCROLL_THROTTLE_MS - (performance.now() - scrollBar.lastSentAt));
+  scrollBar.sendTimer = window.setTimeout(() => {
+    scrollBar.sendTimer = null;
+    sendScrollLoop();
+  }, wait);
+}
+
+function sendScrollLoop() {
+  if (!scrollBar.direction || !scrollBar.speed) {
+    return;
+  }
+  scrollBar.lastSentAt = performance.now();
+  scrollBar.started = true;
+  scrollBar.startPromise = sendScrollAction({
     action: 'scroll_start',
-    dy: scrollHold.direction * SCROLL_NOTCH,
-    speed: scrollSpeedLevel()
+    dy: scrollBar.direction * SCROLL_NOTCH,
+    speed: scrollBar.speed
   });
 }
 
-/* Release anywhere: quick tap = one notch, a started hold stops the loop. */
-function stopScrollHold() {
-  if (!scrollHold.active) {
-    return;
-  }
-  const direction = scrollHold.direction;
-  const wasStarted = scrollHold.started;
-  const startPromise = scrollHold.startPromise;
-  scrollHold.active = false;
-  scrollHold.started = false;
-  scrollHold.startPromise = null;
-  window.clearTimeout(scrollHold.timer);
-  scrollHold.timer = null;
-  if (scrollHold.button) {
-    delete scrollHold.button.dataset.holding;
-  }
-  scrollHold.button = null;
-  if (wasStarted) {
-    // Wait for the scroll_start result so scroll_stop can never overtake it.
-    Promise.resolve(startPromise).then(() => sendScrollAction({ action: 'scroll_stop' }));
-  } else {
-    sendScrollAction({ action: 'scroll', dy: direction * SCROLL_NOTCH });
+function updateScrollAria() {
+  if (scrollBar.element) {
+    scrollBar.element.setAttribute('aria-valuenow', String(scrollBar.speed || 0));
   }
 }
 
-/* Fire-and-forget POST: holding never waits for the previous response. */
+/* Fire-and-forget POST: dragging never waits for the previous response. */
 async function sendScrollAction(body) {
   if (!token) {
     return;
@@ -2641,7 +2768,7 @@ function openKeyboard() {
   mirror.keyboardOpen = true;
   cancelMirrorGesture(); // avoids ghost clicks while typing
   stopTrackpad();          // no ghost moves/clicks while typing
-  stopScrollHold();        // and no runaway scrolling either
+  stopScrollBar();         // and no runaway scrolling either
   el.keyboardPanel.hidden = false;
   el.keyboardToggle.setAttribute('aria-expanded', 'true');
   mirror.previousText = el.keyboardInput.value;
@@ -3015,7 +3142,7 @@ function setTab(name) {
   if (name !== 'screen') {
     // Leaving Remote: no point in keeping the cursor moving.
     stopTrackpad();
-    stopScrollHold();
+    stopScrollBar();
     disableAirMode();
   }
   // The mirror loop only runs while its tab is visible.

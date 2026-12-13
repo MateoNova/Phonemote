@@ -756,19 +756,85 @@ code {
   transition: left 0.08s linear, top 0.08s linear;
 }
 
-/* TV-remote deck rows: mouse, media and volume sit side by side. */
+/* TV-remote deck: the three button rows on the left, the scroll bar on the right. */
+.remote-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.remote-deck-keys {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
 .remote-row {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
-/* Channel-style rocker: two wide buttons stacked and centered. */
-.scroll-rocker {
+/* Scroll bar column: hint above the groove. */
+.remote-deck-scroll {
   display: grid;
-  gap: 8px;
-  width: min(240px, 78%);
-  margin: 0 auto;
+  grid-template-rows: auto minmax(180px, 1fr);
+  gap: 6px;
+  justify-items: center;
+}
+
+.scroll-hint {
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  color: var(--text-soft);
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Grooved track with a chunky thumb; dragging follows the finger. */
+.scroll-bar {
+  position: relative;
+  width: 56px;
+  min-height: 180px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.32);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+}
+
+.scroll-bar-thumb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 30px;
+  height: 64px;
+  border-radius: 15px;
+  background: var(--accent);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transform: translate(-50%, -50%);
+  transition: top 0.15s ease;
+  pointer-events: none; /* the whole strip handles the gesture */
+}
+
+/* While dragging: follow every movement instantly and highlight the thumb. */
+.scroll-bar[data-dragging="yes"] {
+  cursor: grabbing;
+  border-color: var(--accent);
+}
+
+.scroll-bar[data-dragging="yes"] .scroll-bar-thumb {
+  background: #8ed7ff;
+  transition: none;
 }
 
 .remote-key {
@@ -820,35 +886,6 @@ code {
   font-size: 0.66rem;
   line-height: 1;
   letter-spacing: 0.02em;
-}
-
-/* Rocker buttons: chevron and label on one line. */
-.remote-key--rocker {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 60px;
-  padding: 0 16px;
-  /* Press-and-hold must not double-tap-zoom or select text on touch. */
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.remote-key--rocker[data-holding="yes"] {
-  border-color: var(--accent);
-  background: rgba(76, 194, 255, 0.2);
-  transform: scale(0.97);
-}
-
-.remote-key--rocker .remote-key-emoji {
-  font-size: 1.15rem;
-}
-
-.remote-key--rocker .remote-key-label {
-  font-size: 0.86rem;
-  color: var(--text);
 }
 
 .remote-note {
@@ -1605,8 +1642,26 @@ code {
     gap: 8px;
   }
 
-  .scroll-rocker {
-    width: 100%;
+  .remote-deck {
+    grid-template-columns: minmax(0, 1fr) 48px;
+    gap: 8px;
+  }
+
+  .remote-deck-scroll {
+    grid-template-rows: minmax(180px, 1fr);
+  }
+
+  .scroll-hint {
+    display: none;
+  }
+
+  .scroll-bar {
+    width: 48px;
+  }
+
+  .scroll-bar-thumb {
+    width: 26px;
+    height: 56px;
   }
 
   .remote-key--labelled {

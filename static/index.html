@@ -290,73 +290,69 @@
             <span id="cursor-dot" class="cursor-dot"></span>
           </div>
 
-          <!-- TV-remote deck: mouse row, scroll rocker, media and volume rows. -->
-          <div class="remote-row remote-row--mouse" role="group" aria-label="Mouse buttons">
-            <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="left"
-                    aria-label="Left click" title="Left click">
-              <span class="remote-key-emoji" aria-hidden="true">👆</span>
-              <span class="remote-key-label" aria-hidden="true">Left</span>
-            </button>
-            <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="middle"
-                    aria-label="Middle click" title="Middle click">
-              <span class="remote-key-emoji" aria-hidden="true">🖱️</span>
-              <span class="remote-key-label" aria-hidden="true">Middle</span>
-            </button>
-            <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="right"
-                    aria-label="Right click" title="Right click">
-              <span class="remote-key-emoji" aria-hidden="true">👆👆</span>
-              <span class="remote-key-label" aria-hidden="true">Right</span>
-            </button>
-          </div>
+          <!-- TV-remote deck: mouse, media and volume rows with the scroll bar
+               running alongside them. -->
+          <div class="remote-deck">
+            <div class="remote-deck-keys">
+              <div class="remote-row remote-row--mouse" role="group" aria-label="Mouse buttons">
+                <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="left"
+                        aria-label="Left click" title="Left click">
+                  <span class="remote-key-emoji" aria-hidden="true">👆</span>
+                  <span class="remote-key-label" aria-hidden="true">Left</span>
+                </button>
+                <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="middle"
+                        aria-label="Middle click" title="Middle click">
+                  <span class="remote-key-emoji" aria-hidden="true">🖱️</span>
+                  <span class="remote-key-label" aria-hidden="true">Middle</span>
+                </button>
+                <button class="remote-key remote-key--labelled" type="button" data-action="click" data-button="right"
+                        aria-label="Right click" title="Right click">
+                  <span class="remote-key-emoji" aria-hidden="true">👆👆</span>
+                  <span class="remote-key-label" aria-hidden="true">Right</span>
+                </button>
+              </div>
 
-          <!-- Channel-style vertical rocker: scroll the window up and down. -->
-          <div class="scroll-rocker" role="group" aria-label="Scroll">
-            <!-- pointerdown sends the first notch; holding ramps up. data-rocker
-                 tells the generic click handler not to send a duplicate. -->
-            <button id="scroll-up" class="remote-key remote-key--rocker" type="button"
-                    data-action="scroll" data-dy="120" data-rocker="yes"
-                    aria-label="Scroll up, hold to keep scrolling" title="Scroll up (hold to keep scrolling)">
-              <span class="remote-key-emoji" aria-hidden="true">▲</span>
-              <span class="remote-key-label" aria-hidden="true">Scroll up</span>
-            </button>
-            <button id="scroll-down" class="remote-key remote-key--rocker" type="button"
-                    data-action="scroll" data-dy="-120" data-rocker="yes"
-                    aria-label="Scroll down, hold to keep scrolling" title="Scroll down (hold to keep scrolling)">
-              <span class="remote-key-emoji" aria-hidden="true">▼</span>
-              <span class="remote-key-label" aria-hidden="true">Scroll down</span>
-            </button>
-          </div>
+              <!-- Playback row. -->
+              <div class="remote-row remote-row--media" role="group" aria-label="Playback">
+                <button class="remote-key" type="button" data-action="media" data-key="previous"
+                        aria-label="Previous track" title="Previous track">
+                  <span class="remote-key-emoji" aria-hidden="true">⏮</span>
+                </button>
+                <button class="remote-key remote-key--featured" type="button" data-action="media" data-key="play_pause"
+                        aria-label="Play or pause" title="Play or pause">
+                  <span class="remote-key-emoji" aria-hidden="true">⏯</span>
+                </button>
+                <button class="remote-key" type="button" data-action="media" data-key="next"
+                        aria-label="Next track" title="Next track">
+                  <span class="remote-key-emoji" aria-hidden="true">⏭</span>
+                </button>
+              </div>
 
-          <!-- Playback row. -->
-          <div class="remote-row remote-row--media" role="group" aria-label="Playback">
-            <button class="remote-key" type="button" data-action="media" data-key="previous"
-                    aria-label="Previous track" title="Previous track">
-              <span class="remote-key-emoji" aria-hidden="true">⏮</span>
-            </button>
-            <button class="remote-key remote-key--featured" type="button" data-action="media" data-key="play_pause"
-                    aria-label="Play or pause" title="Play or pause">
-              <span class="remote-key-emoji" aria-hidden="true">⏯</span>
-            </button>
-            <button class="remote-key" type="button" data-action="media" data-key="next"
-                    aria-label="Next track" title="Next track">
-              <span class="remote-key-emoji" aria-hidden="true">⏭</span>
-            </button>
-          </div>
+              <!-- Volume row. -->
+              <div class="remote-row remote-row--volume" role="group" aria-label="Volume">
+                <button class="remote-key" type="button" data-action="media" data-key="volume_up"
+                        aria-label="Volume up" title="Volume up">
+                  <span class="remote-key-emoji" aria-hidden="true">🔊</span>
+                </button>
+                <button class="remote-key" type="button" data-action="media" data-key="volume_down"
+                        aria-label="Volume down" title="Volume down">
+                  <span class="remote-key-emoji" aria-hidden="true">🔉</span>
+                </button>
+                <button class="remote-key" type="button" data-action="media" data-key="mute"
+                        aria-label="Mute" title="Mute">
+                  <span class="remote-key-emoji" aria-hidden="true">🔇</span>
+                </button>
+              </div>
+            </div>
 
-          <!-- Volume row. -->
-          <div class="remote-row remote-row--volume" role="group" aria-label="Volume">
-            <button class="remote-key" type="button" data-action="media" data-key="volume_up"
-                    aria-label="Volume up" title="Volume up">
-              <span class="remote-key-emoji" aria-hidden="true">🔊</span>
-            </button>
-            <button class="remote-key" type="button" data-action="media" data-key="volume_down"
-                    aria-label="Volume down" title="Volume down">
-              <span class="remote-key-emoji" aria-hidden="true">🔉</span>
-            </button>
-            <button class="remote-key" type="button" data-action="media" data-key="mute"
-                    aria-label="Mute" title="Mute">
-              <span class="remote-key-emoji" aria-hidden="true">🔇</span>
-            </button>
+            <!-- Draggable scroll bar: up for up, down for down, further = faster. -->
+            <div class="remote-deck-scroll">
+              <span class="scroll-hint" aria-hidden="true">Drag</span>
+              <div id="scroll-bar" class="scroll-bar" role="slider" aria-label="Scroll bar"
+                   aria-orientation="vertical" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0">
+                <div id="scroll-thumb" class="scroll-bar-thumb"></div>
+              </div>
+            </div>
           </div>
           <p class="note remote-note">The buttons control the PC's active window.</p>
 
@@ -400,7 +396,7 @@
                 <li><strong>The touchpad:</strong> drag a finger to move the cursor. Tap to click, press and hold to drag, and use two fingers to scroll.</li>
                 <li><strong>Cursor map:</strong> tap or drag on the map to place the pointer anywhere on the PC screen.</li>
                 <li><strong>Left, Middle and Right click:</strong> click at the cursor's position; Middle click also pastes the selection.</li>
-                <li><strong>Scroll rocker:</strong> scroll the active window up and down.</li>
+                <li><strong>Scroll bar:</strong> drag it up or down to scroll the active window; the further from the middle, the faster.</li>
                 <li><strong>Media and volume:</strong> control what the PC is playing and its sound.</li>
                 <li><strong>Keyboard:</strong> the keyboard button opens a panel to type on the PC.</li>
               </ul>
