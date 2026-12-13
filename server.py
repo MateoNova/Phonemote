@@ -39,7 +39,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.3"
+VERSION = "1.4"
 IS_WINDOWS = os.name == "nt"
 ROOT = Path(__file__).resolve().parent
 STATIC_DIR = ROOT / "static"
@@ -94,7 +94,7 @@ for _n in range(1, 13):
 AVAILABLE_ACTIONS = [
     "shutdown", "restart", "sleep", "cancel_shutdown", "lock",
     "sign_out", "media", "open_url", "open_app", "screenshot",
-    "move_mouse", "scroll", "click", "mouse_down", "mouse_up",
+    "move_mouse", "scroll", "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
     "key", "type_text",
 ]
@@ -102,7 +102,7 @@ AVAILABLE_ACTIONS = [
 # Pointer actions: the touch pad and the mirror send many per second, so they
 # get their own (much higher) limit and never block normal use.
 POINTER_ACTIONS = frozenset({
-    "move_mouse", "scroll", "click", "mouse_down", "mouse_up",
+    "move_mouse", "scroll", "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
 })
 
@@ -1082,6 +1082,18 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
         _mouse_event(down)
         _mouse_event(up)
         return {"message": f"click {button}"}
+    if action == "double_click":
+        button = str(data.get("button", "left"))
+        if button not in MOUSE_BUTTONS:
+            raise ActionError("invalid button")
+        down, up = MOUSE_BUTTONS[button]
+        if is_dry_run():
+            return {"message": f"[dry-run] double click {button}"}
+        for _ in range(2):
+            _mouse_event(down)
+            _mouse_event(up)
+            time.sleep(0.05)  # well below the Windows double-click threshold
+        return {"message": f"double click {button}"}
     if action in ("move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at"):
         x, y = _absolute_position(data)
         button = str(data.get("button", "left"))

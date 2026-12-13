@@ -309,6 +309,20 @@ class TestHttp(unittest.TestCase):
         status, _ = self.s.action("click", button="middle")
         self.assertEqual(status, 400)
 
+    def test_double_click(self):
+        status, data = self.s.action("double_click", button="left")
+        self.assertEqual(status, 200)
+        self.assertIn("double click left", data["message"])
+        status, data = self.s.action("double_click")
+        self.assertEqual(status, 200)
+        self.assertIn("double click left", data["message"])
+        _, info = self.s.get_json("/api/status")
+        self.assertIn("double_click", info["actions"])
+
+    def test_double_click_invalid_button(self):
+        status, _ = self.s.action("double_click", button="middle")
+        self.assertEqual(status, 400)
+
     def test_screenshot_specific_monitor(self):
         available = len(server.monitor_regions())
         connection = http.client.HTTPConnection("127.0.0.1", self.s.port, timeout=10)
