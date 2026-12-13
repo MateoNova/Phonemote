@@ -3,7 +3,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.7](https://img.shields.io/badge/API-v1.7-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.8](https://img.shields.io/badge/API-v1.8-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -11,7 +11,7 @@ interface for your phone: shut down, restart, sleep, control media playback, ope
 the mouse with a laptop-style touchpad and click with emoji buttons, and **see the PC screen live**
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 Everything stays on your local network (or goes through a private tunnel). This documentation covers
-API version **1.7**.
+API version **1.8**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -40,7 +40,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Area | What you get |
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
-| **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer for fine placement and a small cursor map shows where it is. Emoji-only buttons: 👆 Left click, 🖱️ Right click, 👆👆 Double click, and a media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔉 Volume down, 🔊 Volume up, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel. |
+| **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer, and the cursor map under the pad is interactive: tap or drag it to jump the pointer to that exact spot. Three labelled emoji buttons: 👆 Left, 🖱️ Middle, 👆👆 Right; a vertical ▲ Scroll up / ▼ Scroll down rocker; and a media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel. |
 | **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
@@ -66,7 +66,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | Screen | Image |
 |---|---|
 | Power tab | ![Power tab](screenshots/phone-power.png) |
-| Remote tab (precision touchpad and emoji buttons) | ![Remote tab](screenshots/phone-remote.png) |
+| Remote tab (touchpad, interactive cursor map and TV-style buttons) | ![Remote tab](screenshots/phone-remote.png) |
 | Apps tab | ![Apps tab](screenshots/phone-apps.png) |
 | Settings tab | ![Settings tab](screenshots/phone-settings.png) |
 | Mirror tab | ![Mirror tab](screenshots/phone-mirror.png) |
@@ -149,9 +149,10 @@ The UI is organized into five tabs:
   panel to cancel them.
 - **Remote**: a laptop-style touchpad that moves the cursor relative to your finger (drag, tap to
   click, press and hold to drag, two fingers to scroll, two-finger tap for right-click), a 🎯 Precision
-  chip for fine placement, a small cursor map, emoji-only buttons — 👆 Left click, 🖱️ Right click,
-  👆👆 Double click — and a media and volume cluster
-  (⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔉 Volume down, 🔊 Volume up, 🔇 Mute). The **Air mode and help**
+  chip for fine placement, and an interactive cursor map: tap or drag it to jump the pointer to that
+  spot. Below it, the TV-remote-style deck: 👆 Left, 🖱️ Middle and 👆👆 Right buttons, a vertical
+  ▲ Scroll up / ▼ Scroll down rocker, and a media and volume cluster
+  (⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute). The **Air mode and help**
   panel is collapsed at the bottom. Details in [Your phone as a remote](#your-phone-as-a-remote).
 - **Mirror**: the PC screen live, with absolute tap and a floating keyboard. Details in
   [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone).
@@ -171,7 +172,8 @@ The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
 
 - **Touchpad**: drag a finger on the pad and the cursor moves relatively, in the same direction and
   proportionally to the finger. The default is 2.0×, so one pixel of finger travel moves the cursor
-  two pixels; **Pointer speed** in [Settings](#settings) changes it between 0.5× and 4.0×.
+  two pixels; **Pointer speed** in [Settings](#settings) changes it between 0.5× and 8.0×. Raise it
+  when a normal swipe cannot reach the far corners of the screen.
   - **Tap**: left click at the cursor's position.
   - **Press and hold, then drag**: holds the left button while you move, to select text, move windows
     or drag files.
@@ -180,16 +182,21 @@ The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
 - **🎯 Precision**: chip under the pad. While it is on, the pointer moves at the **Precision speed**
   from [Settings](#settings) (default 25 %) for fine placement; tap it again to go back to normal
   speed. It is a session toggle and resets when the page reloads.
-- **Cursor map**: a thin strip under the pad draws the cursor position, fed by `/api/status`, so you
-  can find the pointer without switching to the Mirror tab.
-- **Mouse buttons** (left cluster, emoji only): 👆 **Left click**, 🖱️ **Right click** and
-  👆👆 **Double click** click at the cursor's position. Double click is two presses 50 ms apart, handy
-  for opening files and folders. Every button has an English tooltip and screen-reader label.
-- **Media and volume** (right cluster, emoji only): ⏮ **Previous**, ⏯ **Play or pause**,
-  ⏭ **Next**; 🔉 **Volume down**, 🔊 **Volume up**, 🔇 **Mute**. They are sent as standard media keys
-  to the PC's active window.
+- **Cursor map**: the thin strip under the pad draws the cursor position, fed by `/api/status`, so you
+  can find the pointer without switching to the Mirror tab. It is also a shortcut: tap or drag on the
+  map and the pointer jumps to that spot on the desk (one `move_mouse_at` request per frame, sent at
+  the same rate as the touchpad). It ignores touches while the keyboard is open, and stays hidden
+  until the server reports the cursor.
+- **Mouse buttons**: 👆 **Left**, 🖱️ **Middle** and 👆👆 **Right** click at the cursor's position.
+  There is no separate double-click button; the API action `double_click` still exists for scripts and
+  integrations. Every button has an English tooltip and screen-reader label.
+- **Scroll rocker**: the vertical ▲ **Scroll up** / ▼ **Scroll down** rocker under the mouse row
+  scrolls the active window one notch per tap, like a TV remote's channel rocker.
+- **Media and volume**: ⏮ **Previous**, ⏯ **Play or pause**, ⏭ **Next**; 🔊 **Volume up**,
+  🔉 **Volume down**, 🔇 **Mute**. They are sent as standard media keys to the PC's active window.
 - **Keyboard**: the **⌨ Keyboard** pill in the bottom row of the remote opens the on-screen keyboard
-  and text field. While the keyboard is open the touchpad is paused, so nothing moves by accident.
+  and text field. While the keyboard is open the touchpad and the cursor map are paused, so nothing
+  moves by accident.
 - **Air mode and help**: collapsed at the bottom of the remote. Air mode (experimental) moves the
   cursor by tilting the phone, with a sensitivity control and a *Calibrate* button; on iOS it asks for
   sensor permission, and if the browser does not expose the sensors the block does not appear. The
@@ -200,8 +207,9 @@ The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
   the phone it is not shown, because you are already in.
 
 Under the hood the touchpad sends `move_mouse` (and `scroll` with two fingers); a press-and-hold drag
-sends `mouse_down` before the movement and `mouse_up` after it. The mouse buttons send `click` and
-`double_click`, and the media buttons send `media`. Requests are batched per animation frame, so the
+sends `mouse_down` before the movement and `mouse_up` after it. The mouse buttons send `click` with
+`button` set to `left`, `middle` or `right`, the rocker sends `scroll`, the cursor map sends
+`move_mouse_at`, and the media buttons send `media`. Requests are batched per animation frame, so the
 cursor does not build up lag.
 
 ## See and control your PC from your phone
@@ -255,7 +263,7 @@ Mirror changes restart the live stream.
 
 | Group | Control | What it does |
 |---|---|---|
-| **Touchpad** | **Pointer speed** (0.5×-4.0×, default 2.0×) | How many cursor pixels move for each pixel of finger movement on the Remote touchpad. 1× follows the finger; higher values cover the screen with less dragging. |
+| **Touchpad** | **Pointer speed** (0.5×-8.0×, default 2.0×) | How far the cursor moves for each pixel of finger movement. 1× follows the finger; higher values cover the whole screen with a shorter drag, up to 8× for reaching the far corners in one swipe. |
 | | **Precision speed** (10-100 %, default 25 %) | Speed multiplier used while the 🎯 Precision chip on the Remote tab is on. Lower is slower and easier for fine placement. |
 | **Mirror** | **Image quality** (Low/Medium/High = 50/70/85, default Medium) | JPEG quality of each stream frame. |
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
@@ -266,7 +274,8 @@ Mirror changes restart the live stream.
 
 The touchpad controls answer the most common complaint: if the cursor is hard to control, lower
 **Pointer speed** so it moves less for the same drag, or turn on 🎯 **Precision** for fine work and
-adjust **Precision speed** until it feels right.
+adjust **Precision speed** until it feels right. If instead a normal swipe cannot cross the screen,
+raise **Pointer speed** (up to 8.0×) or tap the destination on the cursor map.
 
 ## Configuration (`config.json`)
 
@@ -407,10 +416,12 @@ closer to the router: the Mirror tab moves more data than the Remote tab.
 request a frame by hand: `http://127.0.0.1:8765/api/stream?t=TOKEN`. A 429 means you passed the 3600
 frames/minute; a 400 means checking `monitor` or `format`.
 
-**The Remote touchpad is laggy, too fast, too slow or the cursor overshoots.** It sends many small
-requests; check that you are not going through a slow tunnel (Tailscale goes direct, Cloudflare/ngrok
-add a hop) and that the PC is not overloaded. For speed, lower or raise **Pointer speed** (or use 🎯
-**Precision**) in [Settings](#settings); for precise placement, use the Mirror tab.
+**The Remote touchpad is laggy, too fast, too slow, the cursor overshoots or cannot reach the far
+corners.** It sends many small requests; check that you are not going through a slow tunnel (Tailscale
+goes direct, Cloudflare/ngrok add a hop) and that the PC is not overloaded. For speed, lower or raise
+**Pointer speed** (or use 🎯 **Precision**) in [Settings](#settings); if a normal swipe cannot reach
+the corners, raise **Pointer speed** up to 8.0× or tap the destination on the cursor map; for precise
+placement, use the Mirror tab.
 
 **The server does not start.** Run `py -3.12 server.py` in a console to see the real error, and check
 `mando.log`.
@@ -426,8 +437,8 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.7"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, available actions and `version` (`1.7`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.8"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, available actions and `version` (`1.8`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
@@ -452,19 +463,19 @@ upscales the image: if you request more width than the monitor, you get the real
 | `screenshot` | `monitor`, `width` | Base64 screenshot inside the JSON (`png_base64`, max 1600 px wide). |
 | `move_mouse` | `dx`, `dy` (-3000..3000) | Moves the cursor relative to its position. |
 | `scroll` | `dy` (-2000..2000) | Vertical wheel: `dy>0` up, `dy<0` down (1 unit = one notch). |
-| `click` | `button`: `left`, `right` | Mouse click (press and release). |
-| `double_click` | `button`: `left`, `right` (default `left`) | Two clicks 50 ms apart (open files and folders). |
-| `mouse_down` | `button`: `left`, `right` | Presses the button and holds it (start of a drag). |
-| `mouse_up` | `button`: `left`, `right` | Releases the button (end of a drag). |
-| `move_mouse_at` | `monitor` (1..n), `nx`, `ny` (0..1) | Moves the cursor to an absolute position on the monitor (used by the Mirror tab). |
-| `click_at` | `monitor`, `nx`, `ny`, `button` | Moves and clicks at that absolute position. |
-| `mouse_down_at` | `monitor`, `nx`, `ny`, `button` | Moves and presses at that position (start of a drag). |
-| `mouse_up_at` | `monitor`, `nx`, `ny`, `button` | Moves and releases at that position (end of a drag). |
+| `click` | `button`: `left`, `right`, `middle` | Mouse click (press and release). |
+| `double_click` | `button`: `left`, `right`, `middle` (default `left`) | Two clicks 50 ms apart (open files and folders). |
+| `mouse_down` | `button`: `left`, `right`, `middle` | Presses the button and holds it (start of a drag). |
+| `mouse_up` | `button`: `left`, `right`, `middle` | Releases the button (end of a drag). |
+| `move_mouse_at` | `monitor` (1..n), `nx`, `ny` (0..1) | Moves the cursor to an absolute position on the monitor (used by the Mirror tab and the cursor map). |
+| `click_at` | `monitor`, `nx`, `ny`, `button` (`left`, `right`, `middle`) | Moves and clicks at that absolute position. |
+| `mouse_down_at` | `monitor`, `nx`, `ny`, `button` (`left`, `right`, `middle`) | Moves and presses at that position (start of a drag). |
+| `mouse_up_at` | `monitor`, `nx`, `ny`, `button` (`left`, `right`, `middle`) | Moves and releases at that position (end of a drag). |
 | `key` | `key`: `enter`, `tab`, `escape`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `f1`..`f12` | Presses a special key (Mirror keyboard). |
 | `type_text` | `text` (max 500 characters) | Types the text. |
 
 To drag: `mouse_down`, several `move_mouse` calls and `mouse_up` with the same button; the Mirror tab
-uses the `_at` variants with `monitor`, `nx` and `ny`.
+and the cursor map use the `_at` variants with `monitor`, `nx` and `ny`.
 
 Per-IP limits: `requests_per_minute` (default 600) for general requests, 6000/min for pointer actions
 (`move_mouse`, `scroll`, `click`, `double_click`, `mouse_down`, `mouse_up` and the `*_at` variants),
@@ -515,7 +526,7 @@ phonemote/
   start.bat            manual start with console (and the QR code)
   install-task.ps1     logon autostart via a user scheduled task
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.7
+  CONTRACT.md          API contract v1.8
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   screenshots/         UI screenshots

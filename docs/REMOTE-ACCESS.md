@@ -47,18 +47,24 @@ The **Remote** tab works over the same tunnel unchanged. It is a laptop-style to
 small relative `move_mouse` requests, at most one batch per animation frame, so it costs a few KB/s in
 normal use, far less than the Mirror tab.
 
-- **Gestures**: drag a finger to move the cursor (default 2.0× the finger movement), tap to left click,
-  press and hold and then drag to drag and drop (it sends `mouse_down`/`mouse_up` around the
-  movement), drag two fingers vertically to scroll, two-finger tap to right-click.
+- **Gestures**: drag a finger to move the cursor (default 2.0× the finger movement, up to 8.0× in
+  Settings), tap to left click, press and hold and then drag to drag and drop (it sends
+  `mouse_down`/`mouse_up` around the movement), drag two fingers vertically to scroll, two-finger tap
+  to right-click. The labelled mouse row sends `click` with `button` set to `left`, `middle` or
+  `right`, and the vertical rocker scrolls one notch per tap.
 - **🎯 Precision**: the chip under the pad slows the pointer to the **Precision speed** set in
   Settings (default 25 %) and sends the same small requests. It helps a lot over a tunnel, where every
   request carries extra round-trip time and a shaky finger is harder to correct.
 - **Cursor map**: the strip under the pad is fed by the `cursor` field of `/api/status`, which the app
-  already polls; it works over the tunnel and tells you where the pointer is without the Mirror tab.
+  already polls. It is interactive: tap or drag on it and the pointer jumps to that spot with one
+  `move_mouse_at` per frame, which is the cheapest way to place the pointer over a high-latency
+  tunnel (one absolute request instead of a stream of relative ones). It tells you where the pointer is
+  without the Mirror tab.
 - **Troubleshooting**: if the cursor overshoots, lower **Pointer speed** or turn on **Precision**; if
-  taps turn into drags, keep the finger still when tapping; if everything lags, check the tunnel path
-  (Tailscale goes direct, Cloudflare and ngrok add a hop). For exact pointing, the Mirror tab is still
-  the best option.
+  a normal swipe cannot reach the far corners, raise **Pointer speed** (up to 8.0×) or tap the
+  destination on the cursor map; if taps turn into drags, keep the finger still when tapping; if
+  everything lags, check the tunnel path (Tailscale goes direct, Cloudflare and ngrok add a hop). For
+  exact pointing, the Mirror tab is still the best option.
 
 ---
 
