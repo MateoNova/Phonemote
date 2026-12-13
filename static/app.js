@@ -26,6 +26,12 @@ const SCROLL_STEP_PX = 16;        // finger pixels per wheel notch
 const SCROLL_NOTCH = 120;         // wheel units per notch (contract)
 const SCROLL_THROTTLE_MS = 60;    // minimum time between scroll requests
 
+// Progressive rocker scroll: base repeat interval per "Scroll speed" setting.
+const SCROLL_SPEED_MS = { slow: 200, standard: 120, fast: 80 };
+const SCROLL_RAMP_MS = 450;       // hold time needed for each extra notch in the ramp
+const SCROLL_MAX_NOTCHES = 4;     // cap of the ramped delta (contract: dy units × 120)
+const SCROLL_MAX_IN_FLIGHT = 3;   // never queue more than three scroll requests
+
 // Settings defaults.
 const SETTINGS_DEFAULTS = {
   v: SETTINGS_VERSION,
@@ -33,6 +39,7 @@ const SETTINGS_DEFAULTS = {
   fineFactor: 0.25,        // multiplier while Precision is on
   mirrorQuality: 70,       // base JPEG quality of the mirror stream
   mirrorWidth: 1280,       // base width of the mirror stream
+  scrollSpeed: 'standard', // rocker repeat rate: slow | standard | fast
   vibration: true,
   wakeLock: true
 };
@@ -355,6 +362,7 @@ function init() {
   el.settingsFineValue = $('#settings-fine-value');
   el.settingsQuality = $('#settings-quality');
   el.settingsWidth = $('#settings-width');
+  el.settingsScrollSpeed = $('#settings-scroll-speed');
   el.settingsVibration = $('#settings-vibration');
   el.settingsWake = $('#settings-wake');
   el.settingsMachine = $('#settings-machine');
@@ -400,6 +408,7 @@ function init() {
 
   // Touchpad, air mode, QR card and preferences.
   initTrackpad();
+  initScrollRocker();
   initCursorMap();
   initRemoteHelp();
   initAirMode();
@@ -846,6 +855,17 @@ function onActionClick(event) {
   }
   cancelConfirmation(button);
   const action = button.dataset.action;
+  // The rocker sends its first notch on pointerdown and keeps sending while
+  // held; a real click would duplicate it. Synthetic clicks (tests, assistive
+  // tech) still move exactly one notch.
+  if (button.dataset.rocker === 'yes') {
+    if (button.dataset.pointerHandled === 'yes') {
+      delete button.dataset.pointerHandled;
+      return;
+    }
+    sendScrollNotch(Number(button.dataset.dy) < 0 ? -1 : 1, 1);
+    return;
+  }
   // Mouse buttons act on the cursor: send any movement still pending first.
   if (action === 'click' || action === 'double_click') {
     flushPointer();
@@ -979,6 +999,104 @@ function trackpadSpeed() {
 /* With the keyboard panel open the pad ignores pointers to avoid ghost moves. */
 function trackpadIgnored() {
   return !token || mirror.keyboardOpen;
+}
+
+/* ---------- Remote rocker: tap = one notch, hold = progressive scrolling ---------- */
+
+const scrollHold = {
+  active: false,
+  button: null,
+  direction: 1,
+  startedAt: 0,
+  timer: null,
+  inFlight: 0
+};
+
+function scrollIntervalMs() {
+  return SCROLL_SPEED_MS[settings.scrollSpeed] || SCROLL_SPEED_MS.standard;
+}
+
+/* Notches per tick grow with the time held (1 -> 2 -> 3 -> 4, capped). */
+function scrollNotches(elapsedMs) {
+  return Math.min(SCROLL_MAX_NOTCHES, 1 + Math.floor(elapsedMs / SCROLL_RAMP_MS));
+}
+
+function initScrollRocker() {
+  $$('[data-rocker="yes"]').forEach((button) => {
+    button.addEventListener('pointerdown', (event) => startScrollHold(button, event));
+    // A long press on a phone must not open the context menu.
+    button.addEventListener('contextmenu', (event) => event.preventDefault());
+  });
+  // Release anywhere: finger slid off the button, page hidden, window blurred.
+  window.addEventListener('pointerup', stopScrollHold);
+  window.addEventListener('pointercancel', stopScrollHold);
+  window.addEventListener('blur', stopScrollHold);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') {
+      stopScrollHold();
+    }
+  });
+}
+
+function startScrollHold(button, event) {
+  if (trackpadIgnored()) {
+    return; // signed out or typing: no scrolling
+  }
+  event.preventDefault();
+  button.dataset.pointerHandled = 'yes'; // the click that follows must not resend it
+  stopScrollHold();
+  const direction = Number(button.dataset.dy) < 0 ? -1 : 1;
+  scrollHold.active = true;
+  scrollHold.button = button;
+  scrollHold.direction = direction;
+  scrollHold.startedAt = performance.now();
+  button.dataset.holding = 'yes';
+  vibrate(6);
+  sendScrollNotch(direction, 1); // immediate first notch, even for a quick tap
+  scrollHold.timer = window.setTimeout(scrollHoldTick, scrollIntervalMs());
+}
+
+function scrollHoldTick() {
+  if (!scrollHold.active) {
+    return;
+  }
+  const elapsed = performance.now() - scrollHold.startedAt;
+  sendScrollNotch(scrollHold.direction, scrollNotches(elapsed));
+  scrollHold.timer = window.setTimeout(scrollHoldTick, scrollIntervalMs());
+}
+
+function stopScrollHold() {
+  if (!scrollHold.active) {
+    return;
+  }
+  scrollHold.active = false;
+  window.clearTimeout(scrollHold.timer);
+  scrollHold.timer = null;
+  if (scrollHold.button) {
+    delete scrollHold.button.dataset.holding;
+  }
+  scrollHold.button = null;
+}
+
+/* Fire-and-forget POST: holding never waits for the previous response. */
+async function sendScrollNotch(direction, notches) {
+  if (!token || scrollHold.inFlight >= SCROLL_MAX_IN_FLIGHT) {
+    return;
+  }
+  scrollHold.inFlight += 1;
+  try {
+    const response = await apiRequest('/api/action', {
+      method: 'POST',
+      body: { action: 'scroll', dy: direction * SCROLL_NOTCH * notches }
+    });
+    if (response.status === 401) {
+      sessionExpired();
+      return;
+    }
+    markConnection(!response.offline);
+  } finally {
+    scrollHold.inFlight -= 1;
+  }
 }
 
 function vibrate(milliseconds) {
@@ -2517,6 +2635,7 @@ function openKeyboard() {
   mirror.keyboardOpen = true;
   cancelMirrorGesture(); // avoids ghost clicks while typing
   stopTrackpad();          // no ghost moves/clicks while typing
+  stopScrollHold();        // and no runaway scrolling either
   el.keyboardPanel.hidden = false;
   el.keyboardToggle.setAttribute('aria-expanded', 'true');
   mirror.previousText = el.keyboardInput.value;
@@ -2659,6 +2778,9 @@ function loadSettings() {
     result.fineFactor = clampSetting(parsed.fineFactor, 0.1, 1, SETTINGS_DEFAULTS.fineFactor, 0.05);
     result.mirrorQuality = pickSetting(parsed.mirrorQuality, [50, 70, 85], SETTINGS_DEFAULTS.mirrorQuality);
     result.mirrorWidth = pickSetting(parsed.mirrorWidth, [720, 1280, 1920], SETTINGS_DEFAULTS.mirrorWidth);
+    result.scrollSpeed = ['slow', 'standard', 'fast'].indexOf(parsed.scrollSpeed) !== -1
+      ? parsed.scrollSpeed
+      : SETTINGS_DEFAULTS.scrollSpeed;
     result.vibration = typeof parsed.vibration === 'boolean' ? parsed.vibration : SETTINGS_DEFAULTS.vibration;
     result.wakeLock = typeof parsed.wakeLock === 'boolean' ? parsed.wakeLock : SETTINGS_DEFAULTS.wakeLock;
   } catch (error) {
@@ -2699,6 +2821,7 @@ function applySettingsToControls() {
   el.settingsFineValue.textContent = Math.round(settings.fineFactor * 100) + '%';
   el.settingsQuality.value = String(settings.mirrorQuality);
   el.settingsWidth.value = String(settings.mirrorWidth);
+  el.settingsScrollSpeed.value = settings.scrollSpeed;
   el.settingsVibration.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
   el.settingsWake.setAttribute('aria-checked', settings.wakeLock ? 'true' : 'false');
   updateTrackpadHint();
@@ -2778,6 +2901,12 @@ function initSettings() {
     if (mirror.active) {
       restartStream();
     }
+  });
+
+  el.settingsScrollSpeed.addEventListener('change', () => {
+    settings.scrollSpeed = el.settingsScrollSpeed.value;
+    saveSettings();
+    toast('Scroll speed: ' + el.settingsScrollSpeed.options[el.settingsScrollSpeed.selectedIndex].text, 'ok');
   });
 
   el.settingsVibration.addEventListener('click', () => {
@@ -2880,6 +3009,7 @@ function setTab(name) {
   if (name !== 'screen') {
     // Leaving Remote: no point in keeping the cursor moving.
     stopTrackpad();
+    stopScrollHold();
     disableAirMode();
   }
   // The mirror loop only runs while its tab is visible.

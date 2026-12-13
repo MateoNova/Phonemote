@@ -311,13 +311,17 @@
 
           <!-- Channel-style vertical rocker: scroll the window up and down. -->
           <div class="scroll-rocker" role="group" aria-label="Scroll">
+            <!-- pointerdown sends the first notch; holding ramps up. data-rocker
+                 tells the generic click handler not to send a duplicate. -->
             <button id="scroll-up" class="remote-key remote-key--rocker" type="button"
-                    data-action="scroll" data-dy="120" aria-label="Scroll up" title="Scroll up">
+                    data-action="scroll" data-dy="120" data-rocker="yes"
+                    aria-label="Scroll up, hold to keep scrolling" title="Scroll up (hold to keep scrolling)">
               <span class="remote-key-emoji" aria-hidden="true">▲</span>
               <span class="remote-key-label" aria-hidden="true">Scroll up</span>
             </button>
             <button id="scroll-down" class="remote-key remote-key--rocker" type="button"
-                    data-action="scroll" data-dy="-120" aria-label="Scroll down" title="Scroll down">
+                    data-action="scroll" data-dy="-120" data-rocker="yes"
+                    aria-label="Scroll down, hold to keep scrolling" title="Scroll down (hold to keep scrolling)">
               <span class="remote-key-emoji" aria-hidden="true">▼</span>
               <span class="remote-key-label" aria-hidden="true">Scroll down</span>
             </button>
@@ -496,6 +500,16 @@
                    min="10" max="100" step="5" value="25">
             <p class="setting-help">Speed used while the Precision toggle is on.</p>
           </div>
+
+          <div class="setting-row">
+            <label class="setting-name" for="settings-scroll-speed">Scroll speed</label>
+            <select id="settings-scroll-speed" class="setting-select">
+              <option value="slow">Slow</option>
+              <option value="standard" selected>Standard</option>
+              <option value="fast">Fast</option>
+            </select>
+          </div>
+          <p class="setting-help">How fast the scroll buttons repeat while you hold them.</p>
 
           <p class="note">Drag on the pad to move the cursor. Tap to click, press and hold to drag, two fingers to scroll. The cursor map places the pointer directly anywhere on the screen.</p>
         </div>

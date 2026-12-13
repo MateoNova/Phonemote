@@ -282,6 +282,12 @@ code {
   border-bottom: 1px solid var(--border);
 }
 
+/* Remote tab: the PC name/Online bar has no use while using the remote and
+   the space goes to the touchpad. Other tabs keep the header. */
+#app[data-tab="screen"] .header {
+  display: none;
+}
+
 .header-inner {
   display: flex;
   align-items: center;
@@ -824,6 +830,16 @@ code {
   gap: 10px;
   min-height: 60px;
   padding: 0 16px;
+  /* Press-and-hold must not double-tap-zoom or select text on touch. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.remote-key--rocker[data-holding="yes"] {
+  border-color: var(--accent);
+  background: rgba(76, 194, 255, 0.2);
+  transform: scale(0.97);
 }
 
 .remote-key--rocker .remote-key-emoji {
