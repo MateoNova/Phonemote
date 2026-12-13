@@ -510,6 +510,10 @@ written license from me.
 - Full terms: [`LICENSE`](LICENSE).
 - Commercial use (inside a company, in a product, or as a paid service) requires a separate license:
   contact me.
+- **No warranty, no liability:** the software is provided **"as is"**, without warranty or condition of
+  any kind, and — as far as the law allows — the author is not liable for any damage arising from its
+  use: data loss, hardware damage, lost work, missed reminders, and so on. Any software that can shut
+  down a PC or control its mouse and keyboard carries risk: use it at your own risk and keep backups.
 - **History:** earlier releases were published under the MIT license. The MIT terms keep applying to
   copies of those releases; this noncommercial license applies to the current and future versions.
 - Phonemote is a personal project for your own machines. Use it only on hardware you own or are
