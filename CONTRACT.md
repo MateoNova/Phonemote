@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.13
+# Phonemote HTTP API — v1.14
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -16,10 +16,18 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 - Command line: `--config PATH`, `--host`, `--port`, `--dry-run`.
 - On startup the console prints the access URL and an ASCII QR code. No browser is
   opened automatically: the phone scans the QR (or opens the printed link).
-- When `check_updates` is true (the default), a background thread asks the public
-  GitHub Releases API once and prints an "Update available" line if a newer tag
-  exists. Set `"check_updates": false` to disable it; `update_repo` selects the
-  GitHub repository (default `MateoNova/Phonemote`). Nothing else leaves the PC.
+- Update notifications (only when `check_updates` is true, the default):
+  the server keeps ONE long-lived subscription open to a public ntfy-compatible
+  broker (`notify_server`, default `https://ntfy.sh`; `notify_topic`, default
+  `phonemote-releases`). The release workflow publishes a single short message
+  (`v1.14`) there, so running installs see the banner within seconds instead of
+  waiting for a periodic check. If the subscription cannot be established, the
+  public GitHub release feed (`/releases.atom`, no API rate limit) is read at most
+  every 15 minutes as a fallback. The "Check now" button still asks the GitHub
+  REST API. Set `"notify_push": false` to skip the subscription and rely on the
+  feed/hand check only; `update_repo` selects the GitHub repository (default
+  `MateoNova/Phonemote`). Nothing else leaves the PC: the only data sent is that
+  subscription and the unauthenticated GitHub requests.
 
 ## Authentication
 
@@ -32,7 +40,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.13"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.14"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -52,7 +60,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.13",
+  "ok": true, "version": "1.14",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -85,17 +93,21 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.13", "latest": "1.13.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.13.0",
+  "ok": true, "enabled": true, "current": "1.14", "latest": "1.14.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.14.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
-  "error": null
+  "source": "api", "error": null
 }
 ```
 
-- The server asks `https://api.github.com/repos/<update_repo>/releases/latest`
+- `force=1` asks `https://api.github.com/repos/<update_repo>/releases/latest`
   (stdlib `urllib`, no dependencies, no telemetry) and compares the release tag
-  with `VERSION`. Results are cached for one hour; a failed request is retried
-  after five minutes. `force=1` ignores the cache (the Settings button uses it).
+  with `VERSION`; without `force` the cached snapshot is returned (results are
+  cached for one hour, failures retried after five minutes). If the REST API is
+  unavailable, the public releases feed is used instead (no rate limit).
+  `source` is `"api"`, `"feed"` or `null` depending on where the data came from.
+- Push events from the broker are only a hint: on one, the server re-reads the
+  releases feed to confirm the tag before the banner appears.
 - `enabled` is false when `check_updates` is false in the config. `error` is a short
   exception name (or null) and never breaks the server. `latest`/`url` are null
   when no release could be read. `MANDO_UPDATE_URL` (environment) overrides the API

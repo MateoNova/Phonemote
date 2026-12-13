@@ -48,5 +48,8 @@
   "stream_quality": 70,
   "stream_requests_per_minute": 3600,
   "check_updates": true,
-  "update_repo": "MateoNova/Phonemote"
+  "update_repo": "MateoNova/Phonemote",
+  "notify_push": true,
+  "notify_server": "https://ntfy.sh",
+  "notify_topic": "phonemote-releases"
 }

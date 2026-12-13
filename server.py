@@ -40,7 +40,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.13"
+VERSION = "1.14"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -166,11 +166,18 @@ def stop_smooth_scroll() -> dict:
         stop = _SMOOTH["stop"]
         if stop is not None:
             stop.set()
+            # Clear the handle so a frame already in flight does not count
+            # towards a later (idle) stop, and an idle stop reports zero.
+            _SMOOTH["stop"] = None
         duration = 0
         if _SMOOTH["started"]:
             duration = int((time.monotonic() - _SMOOTH["started"]) * 1000)
-        return {"frames": _SMOOTH["frames"], "units": _SMOOTH["units"],
-                "duration_ms": duration}
+        result = {"frames": _SMOOTH["frames"], "units": _SMOOTH["units"],
+                  "duration_ms": duration}
+        _SMOOTH["frames"] = 0
+        _SMOOTH["units"] = 0
+        _SMOOTH["started"] = 0.0
+        return result
 
 
 def start_smooth_scroll(direction: int, speed: int) -> dict:
@@ -284,6 +291,9 @@ def default_config() -> dict:
         "stream_requests_per_minute": 3600,
         "check_updates": True,
         "update_repo": updates.DEFAULT_REPO,
+        "notify_push": True,
+        "notify_server": updates.DEFAULT_NOTIFY_SERVER,
+        "notify_topic": updates.DEFAULT_NOTIFY_TOPIC,
     }
 
 
@@ -323,6 +333,11 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     cfg.setdefault("stream_width", 1280)
     cfg.setdefault("stream_quality", 70)
     cfg.setdefault("stream_requests_per_minute", 3600)
+    cfg.setdefault("check_updates", True)
+    cfg.setdefault("update_repo", updates.DEFAULT_REPO)
+    cfg.setdefault("notify_push", True)
+    cfg.setdefault("notify_server", updates.DEFAULT_NOTIFY_SERVER)
+    cfg.setdefault("notify_topic", updates.DEFAULT_NOTIFY_TOPIC)
     cfg["safe_mode"] = bool(cfg.get("safe_mode", False))
     return cfg
 
@@ -1282,11 +1297,32 @@ class PhonemoteServer(ThreadingHTTPServer):
             VERSION,
             repo=str(cfg.get("update_repo") or updates.DEFAULT_REPO),
             enabled=bool(cfg.get("check_updates", True)),
+            feed_fetcher=updates.fetch_latest_feed,
+        )
+        self.push = updates.PushWatcher(
+            on_message=self._on_push_message,
+            on_fallback=self.refresh_updates,
+            server=str(cfg.get("notify_server") or updates.DEFAULT_NOTIFY_SERVER),
+            topic=str(cfg.get("notify_topic") or updates.DEFAULT_NOTIFY_TOPIC),
+            enabled=(bool(cfg.get("check_updates", True))
+                     and bool(cfg.get("notify_push", True))),
         )
         self._limits: dict[tuple[str, str], collections.deque] = {}
         self._limits_lock = threading.Lock()
         self._screenshot_cache: dict[object, dict] = {}
         self._screenshot_lock = threading.Lock()
+
+    # -- update notifications ---------------------------------------------
+    def refresh_updates(self) -> None:
+        """Re-read the release feed (cheap: no REST API, no rate limit)."""
+        try:
+            self.updates.refresh_from_feed()
+        except Exception:  # noqa: BLE001 - best effort only
+            pass
+
+    def _on_push_message(self, message: str) -> None:
+        # The broker message is only a hint; the feed confirms the version.
+        threading.Thread(target=self.refresh_updates, daemon=True).start()
 
     # -- rate limit ---------------------------------------------------------
     def allow_request(self, ip: str, pointer: bool = False, stream: bool = False) -> bool:
@@ -1623,11 +1659,19 @@ def main(argv: list[str] | None = None) -> int:
                 print()
         threading.Thread(target=announce_update, daemon=True).start()
 
+        if server.push.enabled:
+            server.push.start()
+            print(f"  Update alerts: subscribed to {server.push.url}")
+            print("  (the release workflow publishes there; if the broker is "
+                  "unreachable, the GitHub feed is read every 15 min)")
+            print()
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nGoodbye.")
     finally:
+        server.push.stop()
         server.server_close()
     return 0
 

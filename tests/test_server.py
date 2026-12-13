@@ -97,6 +97,12 @@ class TestConfig(unittest.TestCase):
             self.assertIn("apps", saved)
             self.assertFalse(saved["safe_mode"])
 
+    def test_update_notification_defaults(self):
+        cfg = server.default_config()
+        self.assertTrue(cfg["notify_push"])
+        self.assertEqual(cfg["notify_server"], updates.DEFAULT_NOTIFY_SERVER)
+        self.assertEqual(cfg["notify_topic"], updates.DEFAULT_NOTIFY_TOPIC)
+
     def test_respects_existing_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "config.json"
@@ -791,7 +797,8 @@ class TestUpdateChecker(unittest.TestCase):
 
     def test_network_failure_is_safe(self):
         release = OSError("offline")
-        checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(release))
+        checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(release),
+                                        feed_fetcher=fake_fetcher(release))
         result = checker.check()
         self.assertFalse(result["available"])
         self.assertEqual(result["error"], "OSError")
@@ -896,7 +903,7 @@ class TestUpdateChecker(unittest.TestCase):
 
 class TestUpdateApi(unittest.TestCase):
     def setUp(self) -> None:
-        self.release = FakeRelease("v1.14.0")
+        self.release = FakeRelease("v1.15.0")
         self.server = RunningServer(check_updates=True)
         self.server.srv.updates = updates.UpdateChecker(
             self.server.srv.updates.current, fetcher=fake_fetcher(self.release))
@@ -913,7 +920,7 @@ class TestUpdateApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["ok"])
         self.assertTrue(data["available"])
-        self.assertEqual(data["latest"], "1.14.0")
+        self.assertEqual(data["latest"], "1.15.0")
         self.assertEqual(data["current"], server.VERSION)
         self.assertEqual(data["url"], "https://example.test/release")
 
@@ -928,6 +935,151 @@ class TestUpdateApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(data["update_available"])
         self.assertEqual(data["version"], server.VERSION)
+
+    def test_push_event_refreshes_from_feed(self):
+        self.server.srv.updates = updates.UpdateChecker(
+            server.VERSION,
+            fetcher=fake_fetcher(OSError("api down")),
+            feed_fetcher=fake_fetcher(FakeRelease("v1.99.0")),
+        )
+        self.server.srv._on_push_message("v1.99.0")
+        deadline = time.time() + 2
+        while time.time() < deadline and not self.server.srv.updates.available:
+            time.sleep(0.02)
+        self.assertTrue(self.server.srv.updates.available)
+        self.assertEqual(self.server.srv.updates.snapshot()["source"], "feed")
+
+
+FEED_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Release notes from Phonemote</title>
+  <entry>
+    <title>v1.14.0</title>
+    <link rel="alternate" type="text/html" href="https://github.com/MateoNova/Phonemote/releases/tag/v1.14.0"/>
+    <updated>2026-12-13T23:00:00Z</updated>
+  </entry>
+  <entry>
+    <title>v1.13.0</title>
+    <link rel="alternate" type="text/html" href="https://github.com/MateoNova/Phonemote/releases/tag/v1.13.0"/>
+    <updated>2026-12-12T23:00:00Z</updated>
+  </entry>
+</feed>"""
+
+
+class TestUpdateFeed(unittest.TestCase):
+    def test_parse_feed_reads_newest_versioned_entry(self):
+        release = updates.parse_feed(FEED_XML)
+        self.assertEqual(release["tag"], "v1.14.0")
+        self.assertEqual(
+            release["url"],
+            "https://github.com/MateoNova/Phonemote/releases/tag/v1.14.0")
+        self.assertEqual(release["published_at"], "2026-12-13T23:00:00Z")
+
+    def test_parse_feed_rejects_feed_without_versions(self):
+        with self.assertRaises(ValueError):
+            updates.parse_feed(
+                '<feed xmlns="http://www.w3.org/2005/Atom">'
+                '<entry><title>draft release</title></entry></feed>')
+
+    def test_parse_feed_accepts_release_names_without_bare_tag(self):
+        text = (
+            '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+            '<title>Phonemote v1.14.0</title>'
+            '<link rel="alternate" href="https://example.test/v1.14.0"/>'
+            '<updated>2026-12-13T23:00:00Z</updated></entry></feed>')
+        release = updates.parse_feed(text)
+        self.assertEqual(release["tag"], "v1.14.0")
+        self.assertEqual(release["url"], "https://example.test/v1.14.0")
+
+    def test_feed_url_points_at_the_repository(self):
+        url = updates.feed_url("someone/repo")
+        self.assertEqual(url, "https://github.com/someone/repo/releases.atom")
+
+    def test_detail_snapshot_includes_source(self):
+        checker = updates.UpdateChecker("1.12", fetcher=fake_fetcher(FakeRelease("v1.13.0")))
+        result = checker.check()
+        self.assertEqual(result["source"], "api")
+
+    def test_falls_back_to_feed_when_api_fails(self):
+        checker = updates.UpdateChecker(
+            "1.12",
+            fetcher=fake_fetcher(OSError("rate limited")),
+            feed_fetcher=fake_fetcher(FakeRelease("v1.16.0")),
+        )
+        result = checker.check()
+        self.assertTrue(result["available"])
+        self.assertEqual(result["latest"], "1.16.0")
+        self.assertEqual(result["source"], "feed")
+        self.assertIsNone(result["error"])
+
+    def test_both_channels_down_reports_error(self):
+        checker = updates.UpdateChecker(
+            "1.12",
+            fetcher=fake_fetcher(OSError("api down")),
+            feed_fetcher=fake_fetcher(OSError("feed down")),
+        )
+        result = checker.check()
+        self.assertFalse(result["available"])
+        self.assertEqual(result["error"], "OSError")
+
+    def test_refresh_from_feed_updates_snapshot(self):
+        checker = updates.UpdateChecker(
+            "1.12",
+            fetcher=fake_fetcher(OSError("api down")),
+            feed_fetcher=fake_fetcher(FakeRelease("v1.15.0")),
+        )
+        result = checker.refresh_from_feed()
+        self.assertTrue(result["available"])
+        self.assertEqual(result["latest"], "1.15.0")
+        self.assertEqual(result["source"], "feed")
+        self.assertIsNotNone(result["checked_at"])
+
+
+class TestPushWatcher(unittest.TestCase):
+    def test_url_builds_sse_endpoint(self):
+        watcher = updates.PushWatcher(lambda m: None, server="https://ntfy.test/",
+                                      topic="/phonemote/releases/")
+        self.assertEqual(watcher.url, "https://ntfy.test/phonemote/releases/sse")
+
+    def test_handle_line_dispatches_only_message_events(self):
+        got: list[str] = []
+        watcher = updates.PushWatcher(got.append)
+        watcher._handle_line(b'data: {"event":"open","id":"1"}\n')
+        watcher._handle_line(b'data: {"event":"keepalive","id":"2"}\n')
+        watcher._handle_line(b'data: not json\n')
+        watcher._handle_line(b"event: message\n")
+        watcher._handle_line(b'data: {"event":"message","id":"3","message":" v1.14 "}\n')
+        self.assertEqual(got, ["v1.14"])
+
+    def test_listen_consumes_stream_until_closed(self):
+        class FakeStream:
+            status = 200
+
+            def __init__(self) -> None:
+                self.lines = [
+                    b'data: {"event":"open","id":"1"}\n',
+                    b'data: {"event":"message","id":"2","message":"v1.14"}\n',
+                ]
+
+            def readline(self) -> bytes:
+                return self.lines.pop(0) if self.lines else b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        got: list[str] = []
+        watcher = updates.PushWatcher(got.append, opener=lambda request, timeout=None: FakeStream())
+        with self.assertRaises(ConnectionError):
+            watcher._listen()
+        self.assertEqual(got, ["v1.14"])
+
+    def test_disabled_watcher_does_not_start_a_thread(self):
+        watcher = updates.PushWatcher(lambda m: None, enabled=False)
+        watcher.start()
+        self.assertIsNone(watcher._thread)
 
 
 if __name__ == "__main__":

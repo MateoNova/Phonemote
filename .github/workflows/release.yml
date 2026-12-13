@@ -74,3 +74,23 @@ jobs:
           files: |
             dist/phonemote.exe
             dist/PhonemoteSetup-*.exe
+
+      - name: Notify installed copies (push)
+        # Installed copies keep one subscription open to this ntfy topic, so a
+        # single message here makes them show the banner within seconds instead
+        # of polling. Set the NOTIFY_TOPIC repository variable to change the
+        # topic (and "notify_topic" in config.json to match). This step is best
+        # effort: if the broker is unreachable the feed fallback still works.
+        if: ${{ vars.NOTIFY_PUSH != 'false' }}
+        shell: pwsh
+        env:
+          NOTIFY_TOPIC: ${{ vars.NOTIFY_TOPIC || 'phonemote-releases' }}
+        run: |
+          $version = "${{ github.ref_name }}"
+          $body = @{ topic = $env:NOTIFY_TOPIC; message = $version; title = "Phonemote $version" } | ConvertTo-Json -Compress
+          try {
+            Invoke-RestMethod -Method Post -Uri "https://ntfy.sh/" -ContentType "application/json" -Body $body | Out-Null
+            Write-Host "Notified subscribers on topic '$env:NOTIFY_TOPIC'."
+          } catch {
+            Write-Host "Could not notify subscribers ($($_.Exception.Message)); the feed fallback still works."
+          }
