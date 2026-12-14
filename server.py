@@ -43,7 +43,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.20"
+VERSION = "1.21"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -103,13 +103,18 @@ SPECIAL_KEYS = {
 for _n in range(1, 13):
     SPECIAL_KEYS[f"f{_n}"] = 0x70 + _n - 1
 
+# Key combinations: name -> (virtual-key code, modifier).
+COMBOS = {
+    "ctrl_a": (0x41, "ctrl"),
+}
+
 AVAILABLE_ACTIONS = [
     "shutdown", "restart", "sleep", "cancel_shutdown", "lock",
     "sign_out", "media", "open_url", "open_app", "screenshot",
     "move_mouse", "scroll", "scroll_start", "scroll_stop",
     "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
-    "key", "type_text",
+    "key", "type_text", "set_edit",
 ]
 
 # Pointer actions: the touch pad and the mirror send many per second, so they
@@ -319,6 +324,7 @@ def default_config() -> dict:
         "notify_server": updates.DEFAULT_NOTIFY_SERVER,
         "notify_topic": updates.DEFAULT_NOTIFY_TOPIC,
         "auto_keyboard": True,
+        "tray_icon": True,
     }
 
 
@@ -622,6 +628,15 @@ if IS_WINDOWS:
         _user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT))
         _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
 
+    def _press_combo(vk: int, modifier: str) -> None:
+        """Hold a modifier, tap the key and release the modifier."""
+        mod_vk = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10}.get(modifier, 0x11)
+        down = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(mod_vk, 0, 0, 0, 0)))
+        up = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(mod_vk, 0, 0x0002, 0, 0)))
+        _user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT))
+        _press_vk(vk)
+        _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
+
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
         _user32.mouse_event(flags, dx, dy, data, 0)
 
@@ -668,6 +683,9 @@ if IS_WINDOWS:
             _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
 else:  # pragma: no cover - the project is Windows-only
     def _press_vk(vk: int) -> None:
+        raise OSError("Windows only")
+
+    def _press_combo(vk: int, modifier: str) -> None:
         raise OSError("Windows only")
 
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
@@ -1312,7 +1330,7 @@ def power_action(action: str, cfg: dict, power_state: PowerState, data: dict) ->
 
 
 def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
-                   screenshot) -> dict:
+                   screenshot, focus_helper=None) -> dict:
     """Dispatch an action and return {'message': str} or raise ActionError."""
     if not isinstance(data, dict):
         raise ActionError("invalid body")
@@ -1428,6 +1446,12 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
         return {"message": f"{action} {button} at {x},{y}"}
     if action == "key":
         name = str(data.get("key", "")).strip().lower()
+        if name in COMBOS:
+            combo_vk, modifier = COMBOS[name]
+            if is_dry_run():
+                return {"message": f"[dry-run] key {name}"}
+            _press_combo(combo_vk, modifier)
+            return {"message": f"key {name}"}
         vk = SPECIAL_KEYS.get(name)
         if vk is None:
             raise ActionError(f"unknown key: {name or '(empty)'}")
@@ -1435,6 +1459,29 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
             return {"message": f"[dry-run] key {name}"}
         _press_vk(vk)
         return {"message": f"key {name}"}
+    if action == "set_edit":
+        text = data.get("text")
+        if not isinstance(text, str):
+            raise ActionError("missing text")
+        if len(text) > 4000:
+            raise ActionError("text too long (max 4000)")
+        caret = data.get("caret")
+        if caret is not None:
+            if isinstance(caret, bool) or not isinstance(caret, int):
+                raise ActionError("invalid caret")
+            if caret < 0 or caret > 4000:
+                raise ActionError("invalid caret")
+        if is_dry_run():
+            return {"message": f"[dry-run] set_edit {len(text)} characters"}
+        if focus_helper is None:
+            raise ActionError("not_writable", 409)
+        try:
+            result = focus_helper.set_edit(text, caret)
+        except Exception as exc:  # noqa: BLE001 - the phone falls back to keys
+            raise ActionError("not_writable", 409) from exc
+        if not result.get("ok"):
+            raise ActionError(str(result.get("error") or "not_writable"), 409)
+        return {"message": "field updated"}
     if action == "type_text":
         text = data.get("text")
         if not isinstance(text, str) or not text:
@@ -1482,6 +1529,7 @@ class PhonemoteServer(ThreadingHTTPServer):
         self._status_time = 0.0
         self._status_lock = threading.Lock()
         self.producers = FrameProducers()
+        self.tray_disabled = False
         self.focus_enabled = bool(cfg.get("auto_keyboard", True))
         self.focus = (focus.FocusHelper(BUNDLE_DIR / "focus_helper.ps1")
                       if self.focus_enabled and not is_dry_run() else None)
@@ -1921,7 +1969,8 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
             if action not in AVAILABLE_ACTIONS:
                 raise ActionError(f"unknown action: {action or '(empty)'}")
             result = execute_action(action, data, self.server.cfg,
-                                    self.server.power, self.server.screenshot)
+                                    self.server.power, self.server.screenshot,
+                                    self.server.focus)
             self.server.invalidate_status()
             AUDIT.record(ip, action, True, result.get("message", ""))
             if (self.server.focus_enabled
@@ -2078,6 +2127,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="use the console interface instead of the window")
     parser.add_argument("--background", action="store_true",
                         help="start with the window hidden (used at sign-in)")
+    parser.add_argument("--no-tray", action="store_true",
+                        help="do not put the icon in the notification area")
     parser.add_argument("--hide-console", action="store_true",
                         help=argparse.SUPPRESS)  # used by the Windows installer at logon
     args = parser.parse_args(argv)
@@ -2135,6 +2186,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     port = server.server_address[1]
+    server.tray_disabled = bool(args.no_tray)
 
     if gui_mode and gui is not None:
         # The server runs in the background; the window owns the main thread.

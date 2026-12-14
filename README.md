@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.20](https://img.shields.io/badge/API-v1.20-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.21](https://img.shields.io/badge/API-v1.21-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -17,7 +17,7 @@ continuous scrolling (like dragging the browser scrollbar), and **see the PC scr
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 The installed app also opens a small desktop window with the phone link and the QR code; closing that
 window keeps Phonemote running in the background. Everything stays on your local network (or goes
-through a private tunnel). This documentation covers API version **1.20**.
+through a private tunnel). This documentation covers API version **1.21**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -49,11 +49,11 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
 | **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer, and the cursor map under the pad is interactive: tap or drag it to jump the pointer to that exact spot. Three labelled emoji buttons: 👆 Left, 🖱️ Middle, 👆👆 Right. Drag the vertical scroll bar beside them for smooth, continuous scrolling: the further from the middle, the faster; release to stop, and a quick tap above or below the middle scrolls one step. **Scroll speed** (Slow/Standard/Fast) lives in Settings. A media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel, and the top bar is hidden on this tab to give the touchpad more room. |
-| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC (it opens by itself, prefilled, when you click a text field). Frames are pushed over one WebSocket as soon as the screen changes (~25 fps at 1280x720), the quality adapts to the connection, and a still screen sends no data. |
+| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC (it opens by itself with the field text, or just a grey hint when the field is empty, when you click a text field). Frames are pushed over one WebSocket as soon as the screen changes (~25 fps at 1280x720), the quality adapts to the connection, and a still screen sends no data. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, the **Keyboard** switch, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, a QR code in the desktop window (installed app) or in the console, and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
-| **Desktop window** | The installed app opens a small window with the phone link and the QR code, and announces new releases there: an amber banner, a one-time toast and a **Check for updates** link. Closing it keeps Phonemote running in the background; opening the app again from the Start menu brings it back. |
+| **Desktop window** | The installed app opens a small window with the phone link and the QR code, and announces new releases there: an amber banner, a one-time toast and a **Check for updates** link. Closing it keeps Phonemote running in the background with an icon in the system tray; opening the app again from the Start menu or the tray menu brings it back. |
 | **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
 
 **What it doesn't do:**
@@ -102,7 +102,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
    - **Installed app** (the portable `.exe`, or the Start menu shortcut the installer adds): start it.
      A small window opens with the phone link and the QR code (see [The window](#the-window)); closing
-     that window only hides it, Phonemote keeps running.
+     that window only hides it and leaves an icon in the system tray, so Phonemote keeps running.
    - **From source**: double-click [`start.bat`](start.bat). It reads `port` and `token` from
      `config.json`, opens a console with the log and prints the **phone link** and an **ASCII QR
      code** (no browser opens). Or start it by hand:
@@ -191,7 +191,7 @@ Phonemote notices new releases in seconds, without polling and without an accoun
 What you see:
 
 - A console run (from source or started with `--console`) prints
-  `Update available: vX.Y (you have v1.20) -> <release url>` when a check finds a newer release.
+  `Update available: vX.Y (you have v1.21) -> <release url>` when a check finds a newer release.
 - The installed app's desktop window marks it too: an amber **Phonemote vX.Y.Z is available - click to
   update** banner at the top, a one-time toast in the bottom-right corner of the screen when the release
   is detected while the app runs, and a **Check for updates** link that reports
@@ -199,7 +199,7 @@ What you see:
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.20).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.21).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
@@ -215,8 +215,9 @@ match the `NOTIFY_TOPIC` repository variable the workflow publishes to). To foll
 
 - **From source**: download the new version (or `git pull`), stop the server and start it again.
   `config.json`, your token and `mando.log` stay untouched.
-- **Portable build**: quit Phonemote with **Quit Phonemote** in the window (closing the window only
-  hides it), download `phonemote.exe` from the release page and replace the old file. Your
+- **Portable build**: quit Phonemote with **Quit Phonemote** in the window or **Quit** in the system
+  tray menu (closing the window only hides it), download `phonemote.exe` from the release page and
+  replace the old file. Your
   `config.json` is separate from the download; keep using the same one.
 - **Installer**: run the new setup `.exe`; it installs over the previous version and keeps your
   configuration and token.
@@ -231,7 +232,7 @@ fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
 ## The window
 
-The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.20**:
+The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.21**:
 
 - A status dot and **Phonemote is running** with the version, and ``<machine> · N monitor(s)`` below it.
 - Update alerts: when a newer release is known, an amber banner reads **Phonemote vX.Y.Z is available -
@@ -244,13 +245,23 @@ The installed app (portable `.exe` or installer) opens a small dark window title
   be on the same Wi-Fi network.**
 - **Hide window** and **Quit Phonemote** at the bottom.
 
-**Closing the window (X) does not stop Phonemote**: it hides the window and the server keeps running
-in the background. To see it again, open **Phonemote** from the Start menu (or the desktop shortcut):
-the running instance shows the same window instead of starting a second copy. **Quit Phonemote** stops
+**Closing the window (X) does not stop Phonemote**: it hides the window, the server keeps running in
+the background and an icon stays in the Windows system tray (notification area). To see the window
+again, open **Phonemote** from the Start menu (or the desktop shortcut) or click **Open Phonemote** in
+the tray menu: the running instance shows the same window instead of starting a second copy. The tray
+menu also has **Open in browser** (opens the phone link) and **Quit**, which is the way to really stop
 the server.
 
-At sign-in the app starts in the background, with the window hidden; open it from the Start menu when
-you need the link or the QR code.
+**Windows 11 hides new icons.** The first time, the tray icon lives in the overflow area: click the
+`^` chevron (**Show hidden icons**) in the taskbar, right-click the Phonemote icon for the menu, and
+pin it to the taskbar tray if you want it always visible.
+
+**No tray icon.** Start the app with `--no-tray`, or set `"tray_icon": false` in `config.json`: the
+window still works, but closing it leaves no icon, so reopen it from the Start menu.
+
+At sign-in the app starts in the background, with the window hidden and the tray icon in the
+notification area; open it from the Start menu (or the tray menu) when you need the link or the QR
+code.
 
 **Computer name.** The window and the phone header show the Windows computer name. Set
 `"machine_name": "..."` in `config.json` to override it with something shorter (for example
@@ -263,8 +274,9 @@ you need the link or the QR code.
 ```
 
 `--console` prints the link and the ASCII QR code in the terminal (start it from a terminal so the
-console stays open); `--background` starts with the window hidden, and `--gui` forces the window. From
-source the console is the default: `py -3.12 server.py` prints the link and the QR code.
+console stays open); `--background` starts with the window hidden, `--gui` forces the window and
+`--no-tray` keeps the icon out of the notification area. From source the console is the default:
+`py -3.12 server.py` prints the link and the QR code.
 
 ## Using the web app
 
@@ -292,8 +304,8 @@ The UI is organized into five tabs:
 
 The **Keyboard** button is shared by the Remote and Mirror tabs: on Remote it is the **⌨ Keyboard**
 pill in the remote's bottom row; on Mirror it floats at the bottom-right. Tapping or clicking a text
-field on the PC also opens it by itself, prefilled with the text already in that field (see
-[Typing from the phone](#typing-from-the-phone)). The header shows the machine
+field on the PC also opens it by itself with that field text, or a grey hint when the field is empty
+(see [Typing from the phone](#typing-from-the-phone)). The header shows the machine
 name, the user and whether there is a connection to the PC; it is hidden on the Remote tab, where that
 space goes to the touchpad, and it comes back on the other tabs. A banner at the top appears while
 `safe_mode` is active.
@@ -380,8 +392,9 @@ DXGI Desktop Duplication is future work, not implemented.
   taskbar) is used. With a single monitor they are hidden.
 - **Floating keyboard** (**Keyboard** button, shared with the Remote tab): opens a text field that
   sends what you type to the PC character by character, plus quick-key buttons (Enter, Esc, Tab,
-  Backspace, arrows and Delete). Tapping a text field on the PC opens it by itself, prefilled with
-  the text that is already there (see [Typing from the phone](#typing-from-the-phone)). While the
+  Backspace, arrows and Delete). Tapping a text field on the PC opens it by itself with the text
+  that is already there, or a grey hint when the field is empty (see
+  [Typing from the phone](#typing-from-the-phone)). While the
   keyboard is open, Mirror taps and the touchpad are paused so no ghost clicks are generated.
 - **fps indicator**: the bar shows painted frames per second and the current width; **Idle** means
   the screen has not changed and nothing is being sent. If the phone cannot keep up, lower the width
@@ -400,22 +413,32 @@ repeats its `ETag` and the server answers `304` with no body.
 ### Typing from the phone
 
 When you click a text field on the PC (a tap on the Mirror screen, a tap on the touchpad, or the
-**Left** button on the Remote tab), the phone keyboard opens by itself showing the text that is
-already in that field, with the insertion point where it is on the PC. Type: only the new characters
-are sent, so the existing text is not duplicated; Backspace, Enter, Tab and Escape work as on the PC.
-The **⌨ Keyboard** button reopens the keyboard with the same content at any time, for example after
-you close it with Escape.
+**Left** button on the Remote tab), the phone keyboard opens by itself. If the field already has text,
+it opens with exactly that text and the insertion point where it is on the PC; if the field is empty
+but shows a hint (a placeholder such as Chrome's "Search"), the phone shows that hint as a faint grey
+placeholder: it is never treated as content, never sent back to the PC, and disappears the moment you
+type. The **⌨ Keyboard** button reopens the keyboard with the same content at any time, for example
+after you close it with Escape.
 
+- **Editing replaces the value**: every change is sent as the whole field value plus the caret through
+  UI Automation (`set_edit`), so editing the middle of `Hola que tal` into `Hola, que tal?` does not
+  duplicate characters, and the PC caret stays where the phone has it. Backspace, Delete and Enter in
+  that mode also resend the value so both sides stay equal.
+- **Fallback**: if the field cannot be written directly (no `ValuePattern`, a read-only or unusual
+  control, or the helper is unavailable), the phone selects all (`Ctrl+A`) and retypes the value, so
+  the text still ends up matching; the toast **Exact editing is not available in this field** warns
+  once.
 - **Password fields**: detected and never read. The keyboard opens empty with a **Password field**
-  hint, so nothing that is on the PC is shown on the phone.
+  hint and only sends keystrokes, so nothing that is on the PC is shown on the phone.
 - **Setting**: **Open the keyboard when I click a text field** in the **Keyboard** card of the
   Settings tab (on by default). Turned off, the keyboard only opens with the button; the button still
   shows the text that is in the PC field.
 - **How it works**: Windows UI Automation through a small PowerShell helper that the server starts on
   demand (`focus_helper.ps1`). It reports the control type, whether the field is editable, whether it
-  is a password field, up to 4000 characters of the text and the caret offset. Nothing leaves the PC.
-  If UI Automation is unavailable (no PowerShell, or blocked), the feature silently does nothing and
-  the rest of Phonemote keeps working.
+  is a password field, up to 4000 characters of the text, the caret offset and the hint text
+  separately from the value (password fields: no text and no hint). Nothing leaves the PC. If UI
+  Automation is unavailable (no PowerShell, or blocked), the feature silently does nothing and the
+  rest of Phonemote keeps working.
 - **Config**: `"auto_keyboard": false` in `config.json` disables it completely.
 
 ### Smoothness tips
@@ -452,10 +475,10 @@ changes restart the live stream.
 | | **Scroll speed** (Slow/Standard/Fast = 0.5×/1×/1.5× of the bar's own speed, default Standard) | Multiplies the scroll speed the bar requests from the server; the result is clamped to 1-10. Slow halves it and Fast makes it 1.5×, Standard leaves the bar's own speed unchanged. |
 | **Mirror** | **Image quality** (Low/Medium/High = 50/70/85, default Medium) | JPEG quality of each stream frame. |
 | | **Image size** (Small/Normal/Sharp = 720/1280/1920 px wide, default Normal) | Width of each frame. Higher values look sharper but use more Wi-Fi; changing either Mirror value restarts the stream. |
-| **Keyboard** | **Open the keyboard when I click a text field** (default on) | After a left click on a text field on the PC (Mirror tap, touchpad tap or the **Left** button), open the phone keyboard prefilled with the text already in that field. Turned off, the keyboard only opens with the **⌨ Keyboard** button (still prefilled). |
+| **Keyboard** | **Open the keyboard when I click a text field** (default on) | After a left click on a text field on the PC (Mirror tap, touchpad tap or the **Left** button), open the phone keyboard with the text already in that field; an empty field with hint text shows the hint in grey, never as content. Turned off, the keyboard only opens with the **⌨ Keyboard** button (same pre-fill). |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.20 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.21 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -486,7 +509,8 @@ It is created on first run. Main fields:
 | `stream_requests_per_minute` | `3600` | Mirror frames per IP per minute (`/api/stream`). Optional: 3600 if missing. |
 | `public_url` | empty | URL encoded in the QR code and the card link when you use a tunnel, e.g. `https://my-pc.tailnet.ts.net/?t=TOKEN`. Empty = `http://LAN_IP:PORT/?t=TOKEN`. |
 | `machine_name` | empty | Computer name shown in the phone UI and the desktop window. Empty = the Windows computer name. |
-| `auto_keyboard` | `true` | After a left click on a text field, report the field's text so the phone keyboard opens prefilled. `false` disables it completely: the keyboard opens empty and only what you type is sent. Optional: `true` if missing. |
+| `auto_keyboard` | `true` | After a left click on a text field, report the field text (and its hint, separately) so the phone keyboard opens with the real content. `false` disables it completely: the keyboard opens empty and only what you type is sent. Optional: `true` if missing. |
+| `tray_icon` | `true` | Show an icon in the Windows system tray (notification area) with **Open Phonemote**, **Open in browser** and **Quit**. `false`, or the `--no-tray` flag, removes it; the window still works. Optional: `true` if missing. |
 | `apps` | list | Apps that can be opened, with `id`, `name`, `path` and `args`. |
 | `allowed_domains` | list | Domains that `open_url` may open; empty = any http/https. |
 | `check_updates` | `true` | Check the latest GitHub release at startup and let the UI use `GET /api/update`. `false` disables the check. |
@@ -595,9 +619,15 @@ link.
 **I use a tunnel and the QR code points at the local IP.** Set `public_url` in `config.json` to the
 full public URL (including `?t=TOKEN`) and restart the server.
 
-**I closed the window and the phone still works.** That is expected: closing the window (X) hides it,
-and Phonemote keeps running in the background. Open **Phonemote** from the Start menu to show the
-window again.
+**I closed the window and the phone still works.** That is expected: closing the window (X) hides it
+and Phonemote keeps running in the background with an icon in the system tray. Open **Phonemote** from
+the Start menu, or **Open Phonemote** in the tray menu, to show the window again; **Quit** in that menu
+stops it.
+
+**I cannot find the tray icon.** Windows 11 hides new icons in the overflow area: click the `^`
+chevron (**Show hidden icons**) on the taskbar, right-click the Phonemote icon, and pin it if you want
+it always visible. If you started the app with `--no-tray` or `"tray_icon": false`, there is no icon
+on purpose.
 
 **The window does not come back.** If an old console instance (from source or started with
 `--console`) is still running on port 8765, it has no window to show: stop that console and open
@@ -658,14 +688,14 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.20"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.20`). Cached for 2 s on the server; add `?fresh=1` to force a fresh snapshot (a successful action also invalidates it). The web UI polls it every 5 s while the page is visible and pauses while it is hidden. |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.21"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.21`). Cached for 2 s on the server; add `?fresh=1` to force a fresh snapshot (a successful action also invalidates it). The web UI polls it every 5 s while the page is visible and pauses while it is hidden. |
 | `GET /api/stream` | One Mirror frame, the fallback when WebSockets cannot be used. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`), `X-Capture-Time` (ms) and `ETag` headers. A background producer (up to `stream_fps`, default 30) supplies the newest frame; sending the `ETag` back in `If-None-Match` answers `304` with no body while the screen has not changed. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/mirror/ws` | WebSocket upgrade request (token in `?t=` or `X-Token`). Same `monitor`, `width`, `quality` and `format` parameters as `/api/stream`. Pushes binary JPEG/PNG frames as soon as the screen changes, at up to `stream_fps` (default 30; about 25 fps measured at 1280x720 q70); nothing is sent while the screen is still. Answers ping frames and closes cleanly; the per-connection frame budget uses `stream_requests_per_minute`. 401 without a valid token, 400 without the WebSocket upgrade headers. This is what the web UI uses; `/api/stream` remains the fallback. |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.20","latest":"1.20.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
-| `GET /api/focus` | Requires a token. Returns `{"ok":true,"keyboard":{...}}` for the control that currently has the PC keyboard focus: `editable`, `password`, `control`, `text` (up to 4000 characters, `\r\n` line endings), `caret` (insertion offset from the start) and `truncated`. Used by the phone keyboard to reopen with the text that is already on the PC. `editable` is false when the focus is not a text field, when UI Automation is unavailable or when `auto_keyboard` is off; password fields report `password: true` and an empty `text`. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.21","latest":"1.21.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `GET /api/focus` | Requires a token. Returns `{"ok":true,"keyboard":{...}}` for the control that currently has the PC keyboard focus: `editable`, `password`, `control`, `text` (up to 4000 characters, `\r\n` line endings), `caret` (insertion offset from the start), `truncated`, `placeholder` (the hint text of an empty field, never mixed with `text`) and `can_set_value` (true when `set_edit` can write the whole value at once). Used by the phone keyboard to reopen with the text that is already on the PC; an empty field hint is shown in grey instead of pre-filling the field. `editable` is false when the focus is not a text field, when UI Automation is unavailable or when `auto_keyboard` is off; password fields report `password: true`, an empty `text` and no placeholder. |
 | `POST /api/gui/show` | Brings the running window back to the screen; this is how the app re-opens itself when you launch it again. No token, but only accepted from this machine (403 from the network) and 409 when the instance runs in console mode and has no window. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. Left clicks (`click`, `click_at`, `double_click` with the left button) also carry a `keyboard` object like the one from `GET /api/focus`, so the phone can open its keyboard with the text already in the field that was just clicked; right and middle clicks never include it. |
 
@@ -701,8 +731,9 @@ upscales the image: if you request more width than the monitor, you get the real
 | `click_at` | `monitor`, `nx`, `ny`, `button` (`left`, `right`, `middle`) | Moves and clicks at that absolute position. |
 | `mouse_down_at` | `monitor`, `nx`, `ny`, `button` (`left`, `right`, `middle`) | Moves and presses at that position (start of a drag). |
 | `mouse_up_at` | `monitor`, `nx`, `ny`, `button` (`left`, `right`, `middle`) | Moves and releases at that position (end of a drag). |
-| `key` | `key`: `enter`, `tab`, `escape`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `f1`..`f12` | Presses a special key (Mirror keyboard). |
+| `key` | `key`: `enter`, `tab`, `escape`, `backspace`, `delete`, `left`, `right`, `up`, `down`, `home`, `end`, `page_up`, `page_down`, `f1`..`f12`, `ctrl_a` | Presses a special key (Mirror keyboard); `ctrl_a` selects everything so the phone can replace the text of a field it cannot write directly. |
 | `type_text` | `text` (max 500 characters) | Types the text. |
+| `set_edit` | `text` (max 4000 characters), `caret` (0..4000) | Writes the whole value of the focused text field through UI Automation's `ValuePattern` and puts the PC caret at `caret`; this is what keeps phone and PC equal when you edit the middle of the text. Answers 409 `code` when the field cannot be written that way (the phone then falls back to `ctrl_a` + `type_text`) or when the helper is not running. |
 
 To drag: `mouse_down`, several `move_mouse` calls and `mouse_up` with the same button; the Mirror tab
 and the cursor map use the `_at` variants with `monitor`, `nx` and `ny`.
@@ -760,6 +791,7 @@ phonemote/
   qr.py                QR generator (pure Python, no dependencies)
   updates.py           GitHub Releases update check + ntfy push notifications (stdlib urllib)
   gui.py               small desktop window with the phone link and QR code (stdlib tkinter)
+  tray.py              system tray icon for the window (Win32, ctypes)
   config.example.json  template with every field (placeholder token, no real secrets)
   config.json          your settings and token (git-ignored, created on first run)
   static/              web UI (index.html, app.css, app.js, manifest, icon)
@@ -769,7 +801,7 @@ phonemote/
   build_windows.ps1    builds phonemote.exe and the installer locally
   installer.iss        Inno Setup script for the installer
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.20
+  CONTRACT.md          API contract v1.21
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md

@@ -5,7 +5,7 @@
 ; value below. Keep it in sync with VERSION in server.py.
 
 #ifndef AppVersion
-  #define AppVersion "1.20"
+  #define AppVersion "1.21"
 #endif
 
 #define AppName "Phonemote"
@@ -92,4 +92,5 @@ begin
     Sleep(1500);
   end;
 end;
+
 

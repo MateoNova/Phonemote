@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.20
+# Phonemote HTTP API — v1.21
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -25,6 +25,12 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   window of its own: `--console` attaches to the terminal it is started from and
   prints the link and the ASCII QR code there; without a terminal the startup
   messages are appended to `phonemote.log` next to the executable.
+- The window lives in the system tray (notification area): closing it hides it and
+  the server keeps running, and the tray menu offers Open Phonemote, Open in browser
+  and Quit. A new icon starts in the Windows 11 overflow area (the `^` / "Show
+  hidden icons" chevron), so the icon can be pinned from there. `--no-tray`
+  disables the icon and `"tray_icon": false` in the config does the same; the
+  window still works without it.
 - The desktop window also surfaces update alerts from the checker below: an amber
   banner ("Phonemote vX.Y.Z is available - click to update"), a one-time toast in
   the bottom-right corner when a newer release is detected while the app runs, and
@@ -126,8 +132,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.20", "latest": "1.20.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.20.0",
+  "ok": true, "enabled": true, "current": "1.21", "latest": "1.21.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.21.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }
@@ -154,7 +160,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
   "ok": true,
   "keyboard": {
     "editable": true, "password": false, "control": "ControlType.Document",
-    "text": "Hola que tal\r\n", "caret": 28, "truncated": false
+    "text": "Hola que tal\r\n", "caret": 28, "truncated": false,
+    "placeholder": "", "can_set_value": true
   }
 }
 ```
@@ -166,6 +173,11 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
   unavailable (helper not started, no PowerShell) or when the text cannot be read
   for any reason; the rest of Phonemote keeps working in that case.
 - `control` is the UIA control type (`ControlType.Edit`, `ControlType.Document`, ...).
+- `placeholder` is the hint text an empty field shows (the Chromium search box says
+  "Search"). It is never mixed with `text`, so the phone can show it as a faint
+  hint that disappears when the user types instead of pre-filling the field with
+  it. `can_set_value` is true when `set_edit` can write the whole value in one go;
+  when it is false the phone falls back to keystrokes.
   `password` is true for password fields, whose `text` is always empty.
   `text` is truncated to 4000 characters (`truncated` is true when that happened).
   `caret` is the index of the caret from the start of the text, or 0.
@@ -215,8 +227,9 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `click_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and clicks at that absolute position |
 | `mouse_down_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and presses (drag) at that position |
 | `mouse_up_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and releases at that position |
-| `key` | `key`: `enter`\|`tab`\|`escape`\|`backspace`\|`delete`\|`left`\|`right`\|`up`\|`down`\|`home`\|`end`\|`page_up`\|`page_down`\|`f1`..`f12` | SendInput with a virtual-key code (for the Mirror keyboard) |
+| `key` | `key`: `enter`\|`tab`\|`escape`\|`backspace`\|`delete`\|`left`\|`right`\|`up`\|`down`\|`home`\|`end`\|`page_up`\|`page_down`\|`f1`..`f12`\|`ctrl_a` | SendInput with a virtual-key code (for the Mirror keyboard); `ctrl_a` selects everything so the phone can replace the text of a field it cannot write directly |
 | `type_text` | `text` (≤ 500 chars) | SendInput unicode per character |
+| `set_edit` | `text` (≤ 4000 chars), `caret` (0..4000) | writes the whole value of the focused text control through UI Automation's ValuePattern and then puts the PC caret at `caret` (`{CTRL}+{HOME}` + `{RIGHT}` via the helper). This is what keeps the phone and the PC in sync when the user edits the middle of the text: no duplicated characters. 409 `code` when the control cannot be written that way (the phone falls back to `ctrl_a` + `type_text`) and 409 when the helper is not running |
 
 - `safe_mode: true` in the config → `shutdown`/`restart`/`sleep`/`sign_out`/`lock`
   return 403.
@@ -229,6 +242,9 @@ JSON body `{"action": "<name>", ...params}`. Responses:
   `ISO-time <TAB> client-IP <TAB> action <TAB> OK|ERROR <TAB> detail` (or the
   equivalent spaced format; one line per action).
 - Never build commands by concatenating user strings. Never `shell=True`.
+- The text of password fields is never read and never sent: a password focus only
+  reports `editable` + `password` so the phone opens a keyboard that types
+  keystrokes. Placeholder text is never written to a field.
 
 ## GET /api/stream?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] → image/jpeg or image/png
 
@@ -333,6 +349,7 @@ phonemote/
   qr.py                  # pure-Python QR generator
   updates.py             # release feed + ntfy push notifications (stdlib)
   gui.py                 # small tkinter desktop window (link + QR); stdlib only
+  tray.py                # system tray icon for the window (Win32, ctypes)
   focus.py               # reads the focused text field via UI Automation
   focus_helper.ps1       # long-lived PowerShell UI Automation helper
   config.example.json    # sample configuration (no secrets)

@@ -1,4 +1,4 @@
-﻿# Updating Phonemote
+# Updating Phonemote
 
 Phonemote learns about new releases in seconds through a push notification from a public
 [ntfy](https://ntfy.sh) topic, with the public GitHub release feed as a fallback. This page explains
@@ -108,6 +108,13 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.21**: the phone keyboard shows the field's existing text and, when the field is empty, a
+  grey hint instead of inventing a value; `set_edit` replaces the whole field value and puts the
+  caret where you type (so "Hola que tal" → "Hola, que tal?" no longer leaves stray characters),
+  with `Ctrl+A` + retyping as the fallback and "Edit value" reported in `/api/focus` through
+  `can_set_value` and `placeholder`. Closing the desktop window now leaves the app in the system
+  tray, with Open Phonemote / Open in browser / Quit from the icon menu (`--no-tray` or
+  `"tray_icon": false` turns it off). New actions/fields only; existing clients keep working.
 - **1.20**: the installer no longer restarts the app by itself after replacing the files
   (`RestartApplications=no`): the window you get is always a fresh process, so an upgrade cannot
   leave a half-started instance behind. No API changes.

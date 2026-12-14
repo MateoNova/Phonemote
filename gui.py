@@ -11,6 +11,7 @@ Only the Python standard library is used (tkinter); Pillow is not needed.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import socket
 import threading
@@ -77,7 +78,10 @@ class _Window:
         self._banner_shown = False
         self._toast = None
         self._build()
+        self._tray = None
+        self._start_tray()
         self.root.after(1500, self._poll_updates)
+        self.root.after(4000, self._refresh_tray_tooltip)
         if background:
             root.withdraw()
         else:
@@ -216,6 +220,14 @@ class _Window:
             root.iconphoto(True, self._icon)
         except (OSError, ImportError):
             return
+
+    def _icon_path(self):
+        """The .ico for the notification-area icon (falls back to the PNG)."""
+        from server import BUNDLE_DIR
+        ico = BUNDLE_DIR / "assets" / "icon.ico"
+        if ico.is_file():
+            return ico
+        return BUNDLE_DIR / "assets" / "icon-64.png"
 
     # -- widget helpers -----------------------------------------------------
     def _frame(self, parent, padx: int = 0, pady: int = 0):
@@ -394,6 +406,51 @@ class _Window:
     def open_browser(self) -> None:
         webbrowser.open(self.url)
 
+    def _start_tray(self) -> None:
+        """Put the icon in the notification area so the hidden app is reachable."""
+        if (getattr(self.server, "tray_disabled", False)
+                or not bool(self.cfg.get("tray_icon", True))):
+            return
+        try:
+            import tray
+            icon = self._icon_path()
+            if os.environ.get("MANDO_DEBUG_TRAY"):
+                print(f"tray: icon={icon} exists={icon.is_file()}", flush=True)
+            self._tray = tray.TrayIcon(
+                "Phonemote",
+                str(icon),
+                on_open=lambda: self.root.after(0, self.show),
+                on_browser=lambda: webbrowser.open(self.url),
+                on_quit=lambda: self.root.after(0, self.quit),
+            )
+            ok = self._tray.start()
+            if os.environ.get("MANDO_DEBUG_TRAY"):
+                print(f"tray: start -> {ok}", flush=True)
+            if not ok:
+                self._tray = None
+        except Exception:  # noqa: BLE001 - the tray is a convenience, not a must
+            self._tray = None
+            if os.environ.get("MANDO_DEBUG_TRAY"):
+                import traceback
+                traceback.print_exc()
+
+    def _refresh_tray_tooltip(self) -> None:
+        tray = getattr(self, "_tray", None)
+        if tray is not None:
+            try:
+                status = self.server.status_snapshot()
+                phones = int(status.get("phone", {}).get("connections") or 0)
+                if phones == 1:
+                    text = "Phonemote - 1 phone connected"
+                elif phones > 1:
+                    text = f"Phonemote - {phones} phones connected"
+                else:
+                    text = "Phonemote - waiting for a phone"
+                tray.set_tooltip(text)
+            except Exception:  # noqa: BLE001
+                pass
+        self.root.after(5000, self._refresh_tray_tooltip)
+
     def hide(self) -> None:
         self.root.withdraw()
 
@@ -409,6 +466,13 @@ class _Window:
         root = self.root
         root.withdraw()
         server = self.server
+        tray = getattr(self, "_tray", None)
+        if tray is not None:
+            try:
+                tray.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._tray = None
 
         def stop() -> None:
             try:
