@@ -398,7 +398,11 @@ function init() {
   el.monitorChips = $('#monitor-chips');
   el.mirrorFullscreen = $('#mirror-fullscreen');
   el.mirrorZoom = $('#mirror-zoom');
-  el.mirrorHelp = $('#mirror-help');
+  el.mirrorHelpDetails = $('#mirror-help-details');
+  el.mirrorExitFullscreen = $('#mirror-exit-fullscreen');
+  el.mirrorHelpButton = $('#mirror-help');
+  el.mirrorHelpPopup = $('#mirror-help-popup');
+  el.mirrorHelpPopupClose = $('#mirror-help-popup-close');
   el.remoteFooter = $('.remote-footer');
   el.keyboardToggle = $('#keyboard-toggle');
   el.keyboardPanel = $('#keyboard-panel');
@@ -2210,15 +2214,15 @@ function initMirror() {
   }
 
   // Collapsible help: remembers whether it was open, like the controller one.
-  if (el.mirrorHelp) {
+  if (el.mirrorHelpDetails) {
     const help = readPreference(MIRROR_HELP_KEY);
     if (help === 'open') {
-      el.mirrorHelp.open = true;
+      el.mirrorHelpDetails.open = true;
     } else if (help === 'closed') {
-      el.mirrorHelp.open = false;
+      el.mirrorHelpDetails.open = false;
     }
-    el.mirrorHelp.addEventListener('toggle', () => {
-      savePreference(MIRROR_HELP_KEY, el.mirrorHelp.open ? 'open' : 'closed');
+    el.mirrorHelpDetails.addEventListener('toggle', () => {
+      savePreference(MIRROR_HELP_KEY, el.mirrorHelpDetails.open ? 'open' : 'closed');
     });
   }
 
@@ -2239,9 +2243,34 @@ function initMirror() {
     restartStream();
   });
 
-  // Fullscreen.
+  // Fullscreen (real, or the iOS-safe pseudo-fullscreen fallback).
   el.mirrorFullscreen.addEventListener('click', toggleFullscreen);
-  document.addEventListener('fullscreenchange', updateFullscreenButton);
+  el.mirrorExitFullscreen.addEventListener('click', exitMirrorFullscreen);
+  el.mirrorHelpButton.addEventListener('click', openMirrorHelp);
+  el.mirrorHelpPopupClose.addEventListener('click', closeMirrorHelp);
+  // The overlay buttons float over the gesture area: never let their events
+  // reach the mirror handlers (a tap there must not click the PC).
+  [el.mirrorExitFullscreen, el.mirrorHelpButton].forEach((button) => {
+    ['pointerdown', 'pointerup', 'pointermove', 'click'].forEach((type) => {
+      button.addEventListener(type, (event) => {
+        event.stopPropagation();
+      });
+    });
+    // The frame is the gesture target: keep its own pointerdown from opening
+    // a gesture in the first place.
+    button.addEventListener('pointerdown', (event) => event.preventDefault());
+  });
+  el.mirrorHelpPopup.addEventListener('pointerdown', (event) => event.stopPropagation());
+  el.mirrorHelpPopup.addEventListener('pointerup', (event) => event.stopPropagation());
+  el.mirrorHelpPopup.addEventListener('click', (event) => {
+    event.stopPropagation();
+    // Backdrop tap closes; taps on the panel do not.
+    if (event.target === el.mirrorHelpPopup) {
+      closeMirrorHelp();
+    }
+  });
+  document.addEventListener('fullscreenchange', handleFullscreenChange);
+  document.addEventListener('keydown', onMirrorHelpKeydown);
 
   // Gestures over the mirror.
   el.mirrorFrame.addEventListener('pointerdown', onMirrorDown);
@@ -2800,27 +2829,113 @@ function hideMirrorNotice() {
 
 /* ----- Fullscreen ----- */
 
+const MIRROR_FULLSCREEN_CLASS = 'is-fullscreen';
+const BODY_FULLSCREEN_CLASS = 'mirror-fullscreen-open';
+let mirrorHelpOpener = null;
+
+function isMirrorFullscreen() {
+  return (
+    document.fullscreenElement === el.viewMirror ||
+    el.viewMirror.classList.contains(MIRROR_FULLSCREEN_CLASS)
+  );
+}
+
+/* Pseudo-fullscreen fallback (iOS Safari has no Element.requestFullscreen):
+   the same CSS rules apply through the .is-fullscreen class. */
+function setPseudoFullscreen(on) {
+  el.viewMirror.classList.toggle(MIRROR_FULLSCREEN_CLASS, on);
+  updateFullscreenButton();
+}
+
 async function toggleFullscreen() {
-  try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen();
-    } else if (el.viewMirror.requestFullscreen) {
-      await el.viewMirror.requestFullscreen();
-    } else {
-      toast('This browser does not allow fullscreen.', 'warning');
-    }
-  } catch (error) {
-    toast('Could not turn on fullscreen.', 'warning');
+  if (isMirrorFullscreen()) {
+    await exitMirrorFullscreen();
+    return;
   }
+  if (document.fullscreenEnabled && el.viewMirror.requestFullscreen) {
+    try {
+      await el.viewMirror.requestFullscreen();
+      updateFullscreenButton();
+      return;
+    } catch (error) {
+      // Headless browsers, iframes or a denied request: use the fallback.
+    }
+  }
+  setPseudoFullscreen(true);
+}
+
+async function exitMirrorFullscreen() {
+  closeMirrorHelp();
+  if (document.fullscreenElement === el.viewMirror && document.exitFullscreen) {
+    try {
+      await document.exitFullscreen();
+    } catch (error) {
+      // Already leaving fullscreen.
+    }
+  }
+  setPseudoFullscreen(false);
+  updateFullscreenButton();
+}
+
+function handleFullscreenChange() {
+  // Esc or the system gesture can leave fullscreen: drop any leftover state.
+  if (!document.fullscreenElement) {
+    el.viewMirror.classList.remove(MIRROR_FULLSCREEN_CLASS);
+    closeMirrorHelp();
+  }
+  updateFullscreenButton();
 }
 
 function updateFullscreenButton() {
-  const isOn = document.fullscreenElement === el.viewMirror;
+  const isOn = isMirrorFullscreen();
   el.mirrorFullscreen.setAttribute(
     'aria-label',
     isOn ? 'Exit fullscreen' : 'View the mirror fullscreen'
   );
   el.mirrorFullscreen.title = isOn ? 'Exit fullscreen' : 'Fullscreen';
+  document.body.classList.toggle(BODY_FULLSCREEN_CLASS, isOn);
+}
+
+/* Gesture help popup. */
+function openMirrorHelp() {
+  if (!el.mirrorHelpPopup || !el.mirrorHelpPopup.hidden) {
+    return;
+  }
+  // Remember where to send the focus back. Programmatic clicks (and taps on
+  // some browsers) do not focus the button, so fall back to it explicitly.
+  mirrorHelpOpener = document.activeElement;
+  if (!mirrorHelpOpener || mirrorHelpOpener === document.body || !el.viewMirror.contains(mirrorHelpOpener)) {
+    mirrorHelpOpener = el.mirrorHelpButton;
+  }
+  el.mirrorHelpPopup.hidden = false;
+  el.mirrorHelpPopupClose.focus();
+}
+
+function closeMirrorHelp() {
+  if (!el.mirrorHelpPopup || el.mirrorHelpPopup.hidden) {
+    return;
+  }
+  el.mirrorHelpPopup.hidden = true;
+  if (mirrorHelpOpener && typeof mirrorHelpOpener.focus === 'function') {
+    mirrorHelpOpener.focus();
+  }
+  mirrorHelpOpener = null;
+}
+
+function onMirrorHelpKeydown(event) {
+  if (!el.mirrorHelpPopup || el.mirrorHelpPopup.hidden) {
+    return;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeMirrorHelp();
+    return;
+  }
+  if (event.key === 'Tab') {
+    // Only one focusable control: keep the focus inside the dialog.
+    event.preventDefault();
+    el.mirrorHelpPopupClose.focus();
+  }
 }
 
 /* ----- Coordinates: from the phone screen to the drawn image ----- */
@@ -2921,6 +3036,11 @@ function absAction(action, nx, ny, button) {
 
 function onMirrorDown(event) {
   if (!token || mirror.keyboardOpen) {
+    return;
+  }
+  // Overlay controls (exit/help) and the help dialog are not part of the
+  // gesture surface; their own handlers also stop propagation.
+  if (event.target.closest('.mirror-overlay-button, #mirror-help-popup')) {
     return;
   }
   event.preventDefault();
@@ -4023,6 +4143,10 @@ function setTab(name) {
     stopScrollBar();
     disableAirMode();
   }
+  // Leaving the Mirror tab must never leave a stuck fullscreen state behind.
+  if (name !== 'mirror' && isMirrorFullscreen()) {
+    exitMirrorFullscreen();
+  }
   // The mirror loop only runs while its tab is visible.
   closeKeyboard();
   if (name === 'mirror') {
@@ -4083,6 +4207,10 @@ function onVisibilityChange() {
     stopStream();
     stopTrackpad();
     updateWakeLock();
+    // Hiding the page drops the real fullscreen; the fallback class must go too.
+    if (isMirrorFullscreen()) {
+      exitMirrorFullscreen();
+    }
   }
 }
 

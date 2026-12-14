@@ -120,6 +120,14 @@
       <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6"/>
       <path d="M20.5 4v5h-5"/>
     </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M18 6L6 18"/>
+    </symbol>
+    <symbol id="i-help" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M9.6 9.2A2.6 2.6 0 0 1 14.5 10c0 1.7-2.5 2-2.5 3.6"/>
+      <path d="M12 17h.01"/>
+    </symbol>
   </svg>
 
   <!-- Access code screen: shown when there is no token or the API returns 401. -->
@@ -457,10 +465,22 @@
             <p id="mirror-notice" class="mirror-notice" role="status" aria-live="polite">Connecting to the screen…</p>
           </div>
           <p id="mirror-zoom" class="mirror-zoom" hidden>1.0×</p>
+          <!-- Fullscreen-only overlay buttons: exit and gesture help. -->
+          <div class="mirror-fullscreen-buttons">
+            <button id="mirror-exit-fullscreen" class="mirror-overlay-button" type="button"
+                    aria-label="Exit fullscreen" title="Exit fullscreen">
+              <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+            </button>
+            <button id="mirror-help" class="mirror-overlay-button" type="button"
+                    aria-label="How to use the mirror" title="How to use the mirror"
+                    aria-haspopup="dialog">
+              <svg class="icon" aria-hidden="true"><use href="#i-help"/></svg>
+            </button>
+          </div>
         </div>
         <p class="note mirror-hint">Tap where you want to click. Press, hold and drag to move things.</p>
 
-        <details id="mirror-help" class="help-details">
+        <details id="mirror-help-details" class="help-details">
           <summary>How to use the mirror</summary>
           <ul>
             <li><strong>A tap:</strong> left click at that point on the PC.</li>
@@ -470,6 +490,22 @@
             <li><strong>Two fingers without pinching:</strong> only moves the cursor, no click.</li>
           </ul>
         </details>
+
+        <!-- Fullscreen help popup: modal, same gestures as the details block. -->
+        <div id="mirror-help-popup" class="mirror-help-popup" role="dialog" aria-modal="true"
+             aria-labelledby="mirror-help-popup-title" hidden>
+          <div class="mirror-help-popup__panel">
+            <h2 id="mirror-help-popup-title" class="mirror-help-popup__title">How to use the mirror</h2>
+            <ul class="mirror-help-popup__list">
+              <li><strong>A tap:</strong> left click at that point on the PC.</li>
+              <li><strong>Two quick taps:</strong> double click.</li>
+              <li><strong>Press, hold and drag:</strong> move windows or select.</li>
+              <li><strong>Pinch with two fingers:</strong> zoom up to 4× to tap small text; drag with two fingers to pan the zoomed view.</li>
+              <li><strong>Two fingers without pinching:</strong> only moves the cursor, no click.</li>
+            </ul>
+            <button id="mirror-help-popup-close" class="button primary" type="button">Close</button>
+          </div>
+        </div>
 
       </section>
 
