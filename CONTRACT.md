@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.15
+# Phonemote HTTP API — v1.16
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -25,11 +25,20 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   window of its own: `--console` attaches to the terminal it is started from and
   prints the link and the ASCII QR code there; without a terminal the startup
   messages are appended to `phonemote.log` next to the executable.
+- Auto keyboard (config `auto_keyboard`, default `true`): after a left click the
+  server also reports what the focused control contains so the phone can open
+  its keyboard prefilled with the text already on the PC. This uses Windows UI
+  Automation through a long-lived `powershell -STA` helper (`focus_helper.ps1`);
+  it starts lazily with the server and costs nothing when it is not used. Set
+  `"auto_keyboard": false` to disable it completely. The helper reports the
+  control type, whether it is editable, whether it is a password field and up to
+  4000 characters of text with the caret offset; the text of password fields is
+  never read.
 - Update notifications (only when `check_updates` is true, the default):
   the server keeps ONE long-lived subscription open to a public ntfy-compatible
   broker (`notify_server`, default `https://ntfy.sh`; `notify_topic`, default
   `phonemote-releases`). The release workflow publishes a single short message
-  (`v1.15`) there, so running installs see the banner within seconds instead of
+  (`v1.16`) there, so running installs see the banner within seconds instead of
   waiting for a periodic check. If the subscription cannot be established, the
   public GitHub release feed (`/releases.atom`, no API rate limit) is read at most
   every 15 minutes as a fallback. The "Check now" button still asks the GitHub
@@ -49,7 +58,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.15"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.16"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -69,7 +78,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.15",
+  "ok": true, "version": "1.16",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -104,8 +113,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.15", "latest": "1.15.0",
-  "available": false, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.15.0",
+  "ok": true, "enabled": true, "current": "1.16", "latest": "1.16.0",
+  "available": false, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.16.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }
@@ -125,11 +134,41 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
   URL, which is handy for tests and offline mirrors.
 - Requires the token like every other `/api/*` route.
 
+## GET /api/focus?t=TOKEN → 200 JSON
+
+```json
+{
+  "ok": true,
+  "keyboard": {
+    "editable": true, "password": false, "control": "ControlType.Document",
+    "text": "Hola que tal\r\n", "caret": 28, "truncated": false
+  }
+}
+```
+
+- Reads the control that currently has the keyboard focus through UI Automation.
+  The phone uses it to reopen its keyboard with the text that is already on the PC
+  (for example after the keyboard was dismissed).
+- `editable` is false when the focus is not a text control, when UIA is
+  unavailable (helper not started, no PowerShell) or when the text cannot be read
+  for any reason; the rest of Phonemote keeps working in that case.
+- `control` is the UIA control type (`ControlType.Edit`, `ControlType.Document`, ...).
+  `password` is true for password fields, whose `text` is always empty.
+  `text` is truncated to 4000 characters (`truncated` is true when that happened).
+  `caret` is the index of the caret from the start of the text, or 0.
+- `MANDO_DRY_FOCUS='{"editable": true, "text": "hi"}'` (environment) makes it
+  return that payload in dry-run mode, which the tests use.
+- Disabled with `"auto_keyboard": false`; then `editable` is always false.
+
 ## POST /api/action
 
 JSON body `{"action": "<name>", ...params}`. Responses:
 
-- 200 `{"ok": true, "message": "text for the user"}`
+- 200 `{"ok": true, "message": "text for the user"}`. Left clicks
+  (`click`/`click_at`/`double_click` with `button` omitted or `left`) also carry
+  `"keyboard": {...}` (same object as `GET /api/focus`) so the phone can open its
+  keyboard with the text that is already in the field it just clicked. The field
+  is only present when UIA could answer; right and middle clicks never include it.
 - 400 `{"ok": false, "error": "reason", "code": 400}` (unknown action, missing
   `confirm`, URL not allowed, ...)
 - 403 safe mode, 401 token, 429 rate limit, 500 internal error (never a traceback
@@ -250,6 +289,8 @@ phonemote/
   qr.py                  # pure-Python QR generator
   updates.py             # release feed + ntfy push notifications (stdlib)
   gui.py                 # small tkinter desktop window (link + QR); stdlib only
+  focus.py               # reads the focused text field via UI Automation
+  focus_helper.ps1       # long-lived PowerShell UI Automation helper
   config.example.json    # sample configuration (no secrets)
   static/                # phone UI (html, css, js, manifest, icons)
   assets/                # logo and app icons

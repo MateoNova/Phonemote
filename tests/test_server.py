@@ -1137,5 +1137,109 @@ class TestGuiShow(unittest.TestCase):
         self.assertEqual(status, 404)
 
 
+class TestFocusInfo(unittest.TestCase):
+    """The focus payload is sanitised in Python, whatever the helper says."""
+
+    def test_empty_for_junk(self):
+        empty = server.focus.clean_focus_info(None)
+        self.assertFalse(empty["editable"])
+        self.assertEqual(empty["text"], "")
+        self.assertEqual(empty["caret"], 0)
+
+    def test_password_never_carries_text(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "password": True,
+            "control": "ControlType.Edit", "text": "secret", "caret": 6,
+        })
+        self.assertTrue(info["password"])
+        self.assertEqual(info["text"], "")
+        self.assertEqual(info["caret"], 0)
+
+    def test_truncates_text_and_caret(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "text": "x" * 9000, "caret": 9000,
+            "truncated": True,
+        })
+        self.assertEqual(len(info["text"]), server.focus.MAX_TEXT)
+        self.assertEqual(info["caret"], server.focus.MAX_TEXT)
+        self.assertTrue(info["truncated"])
+
+    def test_keeps_text_field_content(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "control": "ControlType.Document",
+            "text": "hola\r\n", "caret": 3,
+        })
+        self.assertTrue(info["editable"])
+        self.assertEqual(info["text"], "hola\r\n")
+        self.assertEqual(info["caret"], 3)
+
+    def test_dry_focus_env(self):
+        os.environ["MANDO_DRY_FOCUS"] = '{"editable": true, "text": "hi"}'
+        try:
+            info = server.focus.dry_focus_info()
+        finally:
+            os.environ.pop("MANDO_DRY_FOCUS", None)
+        self.assertIsNotNone(info)
+        self.assertEqual(info["text"], "hi")
+        self.assertIsNone(server.focus.dry_focus_info())
+
+
+class TestFocusApi(unittest.TestCase):
+    """Left clicks answer with the focused field; /api/focus answers on demand."""
+
+    def setUp(self):
+        os.environ["MANDO_DRY_FOCUS"] = json.dumps({
+            "editable": True, "control": "ControlType.Edit",
+            "text": "Hola que tal", "caret": 3,
+        })
+        self.s = RunningServer()
+
+    def tearDown(self):
+        self.s.stop()
+        os.environ.pop("MANDO_DRY_FOCUS", None)
+
+    def test_left_click_carries_keyboard(self):
+        status, data = self.s.action("click", button="left")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["keyboard"]["text"], "Hola que tal")
+        self.assertEqual(data["keyboard"]["caret"], 3)
+        self.assertTrue(data["keyboard"]["editable"])
+
+    def test_click_at_carries_keyboard(self):
+        status, data = self.s.action("click_at", monitor=1, nx=0.1, ny=0.1)
+        self.assertEqual(status, 200)
+        self.assertIn("keyboard", data)
+
+    def test_right_click_carries_no_keyboard(self):
+        status, data = self.s.action("click", button="right")
+        self.assertEqual(status, 200)
+        self.assertNotIn("keyboard", data)
+
+    def test_right_click_at_carries_no_keyboard(self):
+        status, data = self.s.action("click_at", monitor=1, nx=0.1, ny=0.1,
+                                     button="right")
+        self.assertEqual(status, 200)
+        self.assertNotIn("keyboard", data)
+
+    def test_focus_route_returns_keyboard(self):
+        status, data = self.s.get_json("/api/focus")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["keyboard"]["text"], "Hola que tal")
+
+    def test_focus_route_needs_token(self):
+        status, data = self.s.get_json("/api/focus", token=None)
+        self.assertEqual(status, 401)
+
+    def test_disabled_setting_drops_keyboard(self):
+        self.s.stop()
+        self.s = RunningServer(auto_keyboard=False)
+        status, data = self.s.action("click", button="left")
+        self.assertEqual(status, 200)
+        self.assertNotIn("keyboard", data)
+        status, data = self.s.get_json("/api/focus")
+        self.assertEqual(status, 200)
+        self.assertFalse(data["keyboard"]["editable"])
+
+
 if __name__ == "__main__":
     unittest.main()

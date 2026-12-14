@@ -52,5 +52,6 @@
   "update_repo": "MateoNova/Phonemote",
   "notify_push": true,
   "notify_server": "https://ntfy.sh",
-  "notify_topic": "phonemote-releases"
+  "notify_topic": "phonemote-releases",
+  "auto_keyboard": true
 }

@@ -30,6 +30,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import focus
 import qr
 import updates
 
@@ -40,7 +41,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.15"
+VERSION = "1.16"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -115,6 +116,18 @@ POINTER_ACTIONS = frozenset({
     "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
 })
+
+# Left clicks can land in a text field: for these the reply also carries what
+# the focused control contains, so the phone keyboard can mirror it.
+LEFT_CLICK_ACTIONS = frozenset({"click", "click_at", "double_click"})
+
+
+def wants_keyboard(action: str, data: dict) -> bool:
+    """True when this action is a left click (the only thing that focuses text)."""
+    if action not in LEFT_CLICK_ACTIONS:
+        return False
+    button = str(data.get("button") or "left").strip().lower()
+    return button == "left"
 
 DEFAULT_APPS = [
     ("chrome", "Chrome", [
@@ -300,6 +313,7 @@ def default_config() -> dict:
         "notify_push": True,
         "notify_server": updates.DEFAULT_NOTIFY_SERVER,
         "notify_topic": updates.DEFAULT_NOTIFY_TOPIC,
+        "auto_keyboard": True,
     }
 
 
@@ -1317,6 +1331,43 @@ class PhonemoteServer(ThreadingHTTPServer):
         self._limits_lock = threading.Lock()
         self._screenshot_cache: dict[object, dict] = {}
         self._screenshot_lock = threading.Lock()
+        self.focus_enabled = bool(cfg.get("auto_keyboard", True))
+        self.focus = (focus.FocusHelper(BUNDLE_DIR / "focus_helper.ps1")
+                      if self.focus_enabled and not is_dry_run() else None)
+        if self.focus is not None:
+            # Warm the helper up: the very first UIA query of a fresh process
+            # takes ~700 ms, warm queries take ~10 ms.
+            threading.Thread(target=self._warm_focus, daemon=True).start()
+
+    def _warm_focus(self) -> None:
+        try:
+            if self.focus is not None:
+                self.focus.query()
+        except Exception:  # noqa: BLE001 - UIA is best effort only
+            pass
+
+    # -- focused text field -------------------------------------------------
+    def keyboard_info(self) -> dict | None:
+        """What the focused control contains, or None when UIA cannot answer."""
+        if not self.focus_enabled:
+            return None
+        if is_dry_run():
+            return focus.dry_focus_info()
+        if self.focus is None:
+            return None
+        try:
+            return self.focus.query()
+        except Exception:  # noqa: BLE001 - never break the click because of UIA
+            return None
+
+    def server_close(self) -> None:
+        helper, self.focus = self.focus, None
+        super().server_close()
+        if helper is not None:
+            try:
+                helper.stop()
+            except Exception:  # noqa: BLE001
+                pass
 
     # -- update notifications ---------------------------------------------
     def refresh_updates(self) -> None:
@@ -1459,6 +1510,10 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 force = (self._query().get("force") or "").strip().lower()
                 self._json(200, {"ok": True,
                                  **self.server.updates.check(force=force in ("1", "true", "yes"))})
+            elif path == "/api/focus":
+                info = self.server.keyboard_info()
+                self._json(200, {"ok": True,
+                                 "keyboard": info or dict(focus._EMPTY)})
             elif path == "/api/screenshot":
                 monitor = self._requested_monitor()
                 width = _int_clamped(self._query().get("width"), 320, 1600, 1600)
@@ -1566,6 +1621,11 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
             result = execute_action(action, data, self.server.cfg,
                                     self.server.power, self.server.screenshot)
             AUDIT.record(ip, action, True, result.get("message", ""))
+            if (self.server.focus_enabled
+                    and wants_keyboard(action, data)):
+                info = self.server.keyboard_info()
+                if info is not None:
+                    result["keyboard"] = info
             self._json(200, {"ok": True, **result})
         except ActionError as exc:
             AUDIT.record(ip, action or "?", False, exc.message)

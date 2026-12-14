@@ -34,7 +34,7 @@ if (Test-Path build) { Remove-Item build -Recurse -Force }
 $code = Invoke-Native {
     py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name phonemote `
         --icon "assets\icon.ico" --add-data "static;static" --add-data "assets\icon-256.png;assets" `
-        --hidden-import gui server.py
+        --add-data "focus_helper.ps1;." --hidden-import gui server.py
 }
 if ($code -ne 0) { throw "PyInstaller failed ($code)" }
 
