@@ -969,6 +969,12 @@ with people who might find it useful, and report bugs or ideas in
 
 > Donations are always optional: they never buy a commercial license or any extra rights.
 
+## More from me
+
+- [LinkedIn](https://www.linkedin.com/in/jairmateonovadiaz/)
+- [GitHub](https://github.com/MateoNova)
+- Email: [jairmateonova@gmail.com](mailto:jairmateonova@gmail.com)
+
 ## License
 
 [PolyForm Noncommercial 1.0.0](LICENSE) © 2026 MateoNova
