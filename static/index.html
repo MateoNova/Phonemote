@@ -128,6 +128,11 @@
       <path d="M9.6 9.2A2.6 2.6 0 0 1 14.5 10c0 1.7-2.5 2-2.5 3.6"/>
       <path d="M12 17h.01"/>
     </symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24">
+      <rect x="2.5" y="4" width="12" height="9" rx="1.5"/>
+      <rect x="9.5" y="11" width="12" height="9" rx="1.5"/>
+      <path d="M13.5 6.5h4v4M17.5 6.5l-3.5 3.5"/>
+    </symbol>
   </svg>
 
   <!-- Access code screen: shown when there is no token or the API returns 401. -->
@@ -307,6 +312,11 @@
           <div class="trackpad-tools">
             <button id="precision-toggle" class="chip" type="button" aria-pressed="false"
                     title="Slow the pointer for precise placement">🎯 Precision</button>
+            <button id="alt-tab" class="chip" type="button" data-action="alt_tab"
+                    aria-label="Switch window (Alt+Tab)" title="Switch window (Alt+Tab)">
+              <svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg>
+              Alt+Tab
+            </button>
             <span id="trackpad-hint" class="trackpad-hint" aria-hidden="true">Drag to move · tap to click · two fingers to scroll</span>
           </div>
           <!-- Cursor map fed by /api/status "cursor"; hidden if the server does
@@ -477,6 +487,14 @@
               <svg class="icon" aria-hidden="true"><use href="#i-help"/></svg>
             </button>
           </div>
+          <!-- Alt+Tab overlay button: available in normal view and fullscreen. -->
+          <div class="mirror-alt-tab">
+            <button id="mirror-alt-tab" class="mirror-overlay-button" type="button"
+                    data-action="alt_tab" aria-label="Switch window (Alt+Tab)"
+                    title="Switch window (Alt+Tab)">
+              <svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg>
+            </button>
+          </div>
         </div>
         <p class="note mirror-hint">Tap where you want to click. Press, hold and drag to move things.</p>
 
@@ -578,12 +596,14 @@
           <label class="setting-row" for="settings-width">
             <span class="setting-name">Image size</span>
             <select id="settings-width" class="setting-select">
+              <option value="auto" selected>Auto (this phone)</option>
               <option value="720">Small</option>
-              <option value="1280" selected>Normal</option>
+              <option value="1280">Normal</option>
               <option value="1920">Sharp</option>
             </select>
           </label>
-          <p class="note">Higher values look sharper but use more Wi-Fi.</p>
+          <p class="note">Auto matches this phone's screen and keeps the frame rate high. Higher
+            values look sharper but use more Wi-Fi and can lower the frame rate.</p>
         </div>
 
         <h2 class="section-title">Feedback</h2>

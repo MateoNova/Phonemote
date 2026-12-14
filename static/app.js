@@ -13,7 +13,8 @@ const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
 
 // Client-side settings: they only affect this phone and live in localStorage.
 const SETTINGS_KEY = 'mando_settings';
-const SETTINGS_VERSION = 3;
+// v4: mirrorWidth defaults to 'auto' (the old 1280 default is migrated to it).
+const SETTINGS_VERSION = 4;
 
 // Remote touchpad (relative finger movement) and cursor map.
 const POINTER_LIMIT = 2000;       // contract cap for dx/dy per request
@@ -44,7 +45,7 @@ const SETTINGS_DEFAULTS = {
   trackpadSpeed: 2.0,      // cursor pixels per finger pixel
   fineFactor: 0.25,        // multiplier while Precision is on
   mirrorQuality: 70,       // base JPEG quality of the mirror stream
-  mirrorWidth: 1280,       // base width of the mirror stream
+  mirrorWidth: 'auto',     // 'auto' (this phone) or 720/1280/1920
   scrollSpeed: 'standard', // scroll bar speed multiplier: slow | standard | fast
   vibration: true,
   wakeLock: true,
@@ -160,7 +161,7 @@ const mirror = {
   active: false,             // /api/stream loop running
   monitor: 1,
   monitorChosen: false,      // the user picked a monitor (chip or stored preference)
-  width: settings.mirrorWidth,
+  width: effectiveMirrorWidth(),
   quality: settings.mirrorQuality,
   cycles: [],                // recent cycle times (ms)
   lastCycle: 0,
@@ -2756,15 +2757,16 @@ function applyAdaptiveInterval(interval) {
   }
 
   const fps = paintedFps();
+  const wantedWidth = effectiveMirrorWidth();
   if (fps > 0 && fps < 8 && mirror.width > STREAM_WIDTH_LOW) {
     mirror.width = STREAM_WIDTH_LOW;
     changed = true;
   } else if (
-    mirror.width < settings.mirrorWidth &&
+    mirror.width < wantedWidth &&
     average < ADAPT_MIN_MS &&
     fps >= 12
   ) {
-    mirror.width = settings.mirrorWidth;
+    mirror.width = wantedWidth;
     changed = true;
   }
 
@@ -3689,7 +3691,7 @@ function loadSettings() {
     result.trackpadSpeed = clampSetting(parsed.trackpadSpeed, 0.5, 8, SETTINGS_DEFAULTS.trackpadSpeed, 0.1);
     result.fineFactor = clampSetting(parsed.fineFactor, 0.1, 1, SETTINGS_DEFAULTS.fineFactor, 0.05);
     result.mirrorQuality = pickSetting(parsed.mirrorQuality, [50, 70, 85], SETTINGS_DEFAULTS.mirrorQuality);
-    result.mirrorWidth = pickSetting(parsed.mirrorWidth, [720, 1280, 1920], SETTINGS_DEFAULTS.mirrorWidth);
+    result.mirrorWidth = pickMirrorWidth(parsed.mirrorWidth, parsed.v);
     result.scrollSpeed = ['slow', 'standard', 'fast'].indexOf(parsed.scrollSpeed) !== -1
       ? parsed.scrollSpeed
       : SETTINGS_DEFAULTS.scrollSpeed;
@@ -3726,6 +3728,38 @@ function clampSetting(value, min, max, fallback, step) {
 function pickSetting(value, allowed, fallback) {
   const number = Number(value);
   return allowed.indexOf(number) !== -1 ? number : fallback;
+}
+
+/* Mirror width: 'auto' or a fixed 720/1280/1920. Settings saved by older
+   versions (v3 and below) always defaulted to 1280, so a stored 1280 there is
+   migrated to 'auto'; a manual 720/1920 choice is always kept. */
+function pickMirrorWidth(value, version) {
+  if (value === 'auto') {
+    return 'auto';
+  }
+  const number = Number(value);
+  if ([720, 1280, 1920].indexOf(number) === -1) {
+    return SETTINGS_DEFAULTS.mirrorWidth;
+  }
+  const storedVersion = Number(version);
+  const isOld = !Number.isFinite(storedVersion) || storedVersion < SETTINGS_VERSION;
+  if (isOld && number === 1280) {
+    return 'auto';
+  }
+  return number;
+}
+
+/* Width of the mirror stream in device pixels. 'auto' matches the phone viewport
+   (CSS px × DPR, capped at 2.5) rounded to a multiple of 16 and clamped to the
+   contract range, which keeps the frame rate high on phones. */
+function effectiveMirrorWidth() {
+  if (settings.mirrorWidth !== 'auto') {
+    return Number(settings.mirrorWidth);
+  }
+  const viewport = Math.max(window.innerWidth || 360, 320);
+  const density = Math.min(window.devicePixelRatio || 1, 2.5);
+  const rounded = Math.round((viewport * density) / 16) * 16;
+  return Math.min(1920, Math.max(720, rounded));
 }
 
 /* Copies the stored settings into the controls (first paint and after a reset). */
@@ -3990,10 +4024,37 @@ function initUpdateCard() {
   setUpdateChecking(false);
 }
 
+let autoWidthTimer = 0;
+
+/* With the Auto image size, a rotation or window resize changes the requested
+   stream width: after a short debounce, restart the stream only if the width
+   actually changed. Manual 720/1280/1920 choices are never touched. */
+function initAutoWidthWatcher() {
+  window.addEventListener('resize', () => {
+    if (settings.mirrorWidth !== 'auto') {
+      return;
+    }
+    window.clearTimeout(autoWidthTimer);
+    autoWidthTimer = window.setTimeout(() => {
+      if (settings.mirrorWidth !== 'auto' || tab !== 'mirror' || !mirror.active) {
+        return;
+      }
+      const width = effectiveMirrorWidth();
+      if (width !== mirror.width) {
+        mirror.width = width;
+        restartStream();
+      }
+    }, 300);
+  });
+}
+
 function initSettings() {
   applySettingsToControls();
   // Persist the sanitized values on first load so the defaults are explicit.
   saveSettings();
+  // Auto image size follows the phone: rotation/resize reopens the stream with
+  // the new requested width once the layout settles.
+  initAutoWidthWatcher();
 
   el.settingsSpeed.addEventListener('input', () => {
     settings.trackpadSpeed = Number(el.settingsSpeed.value) || SETTINGS_DEFAULTS.trackpadSpeed;
@@ -4020,8 +4081,9 @@ function initSettings() {
   });
 
   el.settingsWidth.addEventListener('change', () => {
-    settings.mirrorWidth = Number(el.settingsWidth.value);
-    mirror.width = settings.mirrorWidth;
+    const chosen = el.settingsWidth.value;
+    settings.mirrorWidth = chosen === 'auto' ? 'auto' : Number(chosen);
+    mirror.width = effectiveMirrorWidth();
     saveSettings();
     if (mirror.active) {
       restartStream();
@@ -4076,7 +4138,7 @@ function resetSettings() {
   Object.assign(settings, SETTINGS_DEFAULTS);
   saveSettings();
   applySettingsToControls();
-  mirror.width = settings.mirrorWidth;
+  mirror.width = effectiveMirrorWidth();
   mirror.quality = settings.mirrorQuality;
   if (mirror.active) {
     restartStream();
@@ -4150,6 +4212,11 @@ function setTab(name) {
   // The mirror loop only runs while its tab is visible.
   closeKeyboard();
   if (name === 'mirror') {
+    // Auto width follows the current phone screen, even after a rotation
+    // while another tab was visible.
+    if (settings.mirrorWidth === 'auto') {
+      mirror.width = effectiveMirrorWidth();
+    }
     startStream();
   } else {
     stopStream();

@@ -705,6 +705,7 @@ code {
 .trackpad-tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   min-height: 44px;
 }
@@ -730,6 +731,12 @@ code {
   background: rgba(76, 194, 255, 0.12);
 }
 
+.chip .icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
 .chip.on {
   border-color: var(--accent);
   background: rgba(76, 194, 255, 0.16);
@@ -737,7 +744,7 @@ code {
 }
 
 .trackpad-hint {
-  flex: 1 1 auto;
+  flex: 1 1 220px;
   min-width: 0;
   color: var(--text-soft);
   font-size: 0.78rem;
@@ -1394,6 +1401,20 @@ code {
 .mirror-overlay-button .icon {
   width: 22px;
   height: 22px;
+}
+
+/* Alt+Tab overlay button: bottom-left inside the mirror frame, visible in both
+   the normal layout and fullscreen. The wrapper never blocks mirror gestures. */
+.mirror-alt-tab {
+  position: absolute;
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  pointer-events: none;
+}
+
+.mirror-alt-tab .mirror-overlay-button {
+  pointer-events: auto;
 }
 
 /* Real fullscreen and the iOS fallback share the same full-bleed layout. */
