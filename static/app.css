@@ -1498,6 +1498,13 @@ code {
   resize: none;
 }
 
+/* The PC placeholder is only a hint; it must look clearly different from text. */
+.kb-input::placeholder {
+  color: var(--text-soft);
+  opacity: 0.75;
+  font-style: italic;
+}
+
 .kb-note {
   color: var(--text-dim);
   font-size: 13px;

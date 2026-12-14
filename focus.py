@@ -36,6 +36,8 @@ _EMPTY = {
     "text": "",
     "caret": 0,
     "truncated": False,
+    "placeholder": "",
+    "can_set_value": False,
 }
 
 
@@ -64,9 +66,11 @@ def clean_focus_info(raw: object) -> dict:
         info["control"] = control[:64]
     info["password"] = bool(raw.get("password", False))
     editable = bool(raw.get("editable", False))
+    info["can_set_value"] = editable and bool(raw.get("can_set_value", editable))
     if info["password"]:
         # Never transmit the content of a password field.
         info["editable"] = editable
+        info["can_set_value"] = False
         return info
     info["editable"] = editable
     if not editable:
@@ -78,6 +82,10 @@ def clean_focus_info(raw: object) -> dict:
     if isinstance(caret, int) and caret >= 0:
         info["caret"] = min(caret, MAX_TEXT)
     info["truncated"] = bool(raw.get("truncated", False))
+    placeholder = raw.get("placeholder")
+    if isinstance(placeholder, str) and placeholder and not info["text"]:
+        # Hint text shown by an empty field: never mixed with the real value.
+        info["placeholder"] = placeholder[:200]
     return info
 
 
@@ -157,12 +165,8 @@ class FocusHelper:
             pass
 
     # -- queries -----------------------------------------------------------
-    def query(self) -> dict | None:
-        """Ask the helper about the focused control.
-
-        Returns the cleaned focus dictionary, or ``None`` when UIA could not
-        answer (no helper, timeout, crash).  Only one query runs at a time.
-        """
+    def _command(self, payload: dict) -> dict | None:
+        """Send one request to the helper and return its JSON reply."""
         with self._lock:
             if not self._start():
                 return None
@@ -170,7 +174,7 @@ class FocusHelper:
             if proc is None or proc.stdin is None:
                 return None
             try:
-                proc.stdin.write('{"cmd":"focused"}\n')
+                proc.stdin.write(json.dumps(payload) + "\n")
                 proc.stdin.flush()
                 reply = self._queue.get(timeout=self.timeout)
             except (OSError, queue.Empty, ValueError):
@@ -183,9 +187,32 @@ class FocusHelper:
                 raw = json.loads(reply)
             except json.JSONDecodeError:
                 return None
-            if not isinstance(raw, dict) or "error" in raw:
-                return None
-            return clean_focus_info(raw)
+            return raw if isinstance(raw, dict) else None
+
+    def query(self) -> dict | None:
+        """Ask the helper about the focused control.
+
+        Returns the cleaned focus dictionary, or ``None`` when UIA could not
+        answer (no helper, timeout, crash).
+        """
+        raw = self._command({"cmd": "focused"})
+        if raw is None or "error" in raw:
+            return None
+        return clean_focus_info(raw)
+
+    def set_edit(self, text: str, caret: int | None = None) -> dict:
+        """Replace the focused field's content and put the caret.
+
+        Returns the helper's reply (``{"ok": True}`` or an ``error``); an empty
+        dictionary means the helper was not reachable.
+        """
+        payload: dict = {"cmd": "set_edit", "text": text}
+        if caret is not None:
+            payload["caret"] = int(caret)
+        raw = self._command(payload)
+        if raw is None:
+            return {}
+        return raw
 
 
 def dry_focus_info() -> dict | None:

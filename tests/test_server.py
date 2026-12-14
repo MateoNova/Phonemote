@@ -1,4 +1,4 @@
-﻿"""Tests for the Phonemote server. They never run real actions (MANDO_DRY_RUN=1).
+"""Tests for the Phonemote server. They never run real actions (MANDO_DRY_RUN=1).
 
 Run:  py -3.12 -m unittest discover -s tests -v
 """
@@ -1227,6 +1227,36 @@ class TestFocusInfo(unittest.TestCase):
         self.assertEqual(info["text"], "hola\r\n")
         self.assertEqual(info["caret"], 3)
 
+    def test_placeholder_is_never_text(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "text": "", "caret": 0,
+            "placeholder": "Search", "can_set_value": True,
+        })
+        self.assertEqual(info["text"], "")
+        self.assertEqual(info["placeholder"], "Search")
+        self.assertTrue(info["can_set_value"])
+
+    def test_placeholder_dropped_when_field_has_text(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "text": "Hola", "placeholder": "Search",
+        })
+        self.assertEqual(info["text"], "Hola")
+        self.assertEqual(info["placeholder"], "")
+
+    def test_can_set_value_false_is_kept(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "text": "x", "can_set_value": False,
+        })
+        self.assertFalse(info["can_set_value"])
+
+    def test_password_cannot_set_value(self):
+        info = server.focus.clean_focus_info({
+            "editable": True, "password": True, "text": "",
+            "placeholder": "Password", "can_set_value": True,
+        })
+        self.assertFalse(info["can_set_value"])
+        self.assertEqual(info["placeholder"], "")
+
     def test_dry_focus_env(self):
         os.environ["MANDO_DRY_FOCUS"] = '{"editable": true, "text": "hi"}'
         try:
@@ -1423,3 +1453,107 @@ class TestMirrorWebSocket(unittest.TestCase):
             self.assertIn(b" 400 ", data.split(b"\r\n")[0])
         finally:
             running.stop()
+
+
+class TestSetEditApi(unittest.TestCase):
+    """v1.21: the whole field can be written at once, caret included."""
+
+    def setUp(self):
+        self.s = RunningServer()
+
+    def tearDown(self):
+        self.s.stop()
+
+    def test_dry_run_accepts_set_edit(self):
+        status, data = self.s.action("set_edit", text="Hola, que tal?", caret=14)
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+
+    def test_missing_text(self):
+        status, _ = self.s.action("set_edit")
+        self.assertEqual(status, 400)
+
+    def test_wrong_text_type(self):
+        status, _ = self.s.action("set_edit", text=5)
+        self.assertEqual(status, 400)
+
+    def test_invalid_caret(self):
+        status, _ = self.s.action("set_edit", text="hola", caret="middle")
+        self.assertEqual(status, 400)
+
+    def test_caret_out_of_range(self):
+        status, _ = self.s.action("set_edit", text="hola", caret=5000)
+        self.assertEqual(status, 400)
+
+    def test_too_long(self):
+        status, _ = self.s.action("set_edit", text="x" * 4001)
+        self.assertEqual(status, 400)
+
+    def test_listed_in_actions(self):
+        status, data = self.s.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertIn("set_edit", data["actions"])
+
+    def test_combo_key_dry_run(self):
+        status, data = self.s.action("key", key="ctrl_a")
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+
+
+class TestSetEditDispatch(unittest.TestCase):
+    """execute_action turns a helper refusal into a 409 for the phone."""
+
+    def setUp(self):
+        self.previous = os.environ.pop("MANDO_DRY_RUN", None)
+
+    def tearDown(self):
+        if self.previous is not None:
+            os.environ["MANDO_DRY_RUN"] = self.previous
+
+    def test_writes_through_the_helper(self):
+        calls = []
+
+        class Stub:
+            def set_edit(self, text, caret=None):
+                calls.append((text, caret))
+                return {"ok": True}
+
+        result = server.execute_action("set_edit", {"text": "Hola", "caret": 2},
+                                       {}, server.PowerState(), None, Stub())
+        self.assertEqual(result["message"], "field updated")
+        self.assertEqual(calls, [("Hola", 2)])
+
+    def test_refusal_is_an_action_error(self):
+        class Stub:
+            def set_edit(self, text, caret=None):
+                return {"ok": False, "error": "not_focused"}
+
+        with self.assertRaises(server.ActionError) as raised:
+            server.execute_action("set_edit", {"text": "x"}, {},
+                                  server.PowerState(), None, Stub())
+        self.assertEqual(raised.exception.code, 409)
+
+    def test_no_helper_is_not_writable(self):
+        with self.assertRaises(server.ActionError) as raised:
+            server.execute_action("set_edit", {"text": "x"}, {},
+                                  server.PowerState(), None, None)
+        self.assertEqual(raised.exception.code, 409)
+
+
+class TestTray(unittest.TestCase):
+    """The notification-area icon starts and stops cleanly when allowed."""
+
+    def test_start_and_stop(self):
+        icon = Path(__file__).resolve().parent.parent / "assets" / "icon.ico"
+        if not icon.is_file():
+            self.skipTest("no icon")
+        import tray
+
+        tray_icon = tray.TrayIcon("Phonemote test", str(icon))
+        started = tray_icon.start()
+        if not started:
+            self.skipTest("no notification area in this session")
+        try:
+            tray_icon.set_tooltip("Phonemote - waiting for a phone")
+        finally:
+            tray_icon.stop()

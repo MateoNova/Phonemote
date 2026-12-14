@@ -211,7 +211,8 @@ const mirror = {
   pinchCursor: false,
   // Keyboard.
   keyboardOpen: false,
-  previousText: ''
+  previousText: '',
+  kbCanSetValue: false
 };
 
 let keyboardChain = Promise.resolve(); // order of key actions
@@ -220,6 +221,12 @@ const AUTO_KEYBOARD_DEBOUNCE_MS = 400;
 const KB_MAX_TEXT_IN_FLIGHT = 2;       // type_text requests allowed at once
 let kbTextInFlight = 0;
 const kbTextQueue = [];                // text still waiting for a free slot
+let kbEditTimer = 0;                   // debounce for set_edit while typing
+let kbEditInFlight = false;            // only one set_edit at a time
+let kbEditPending = false;             // another change arrived during the flight
+let kbEditFailed = false;              // set_edit refused: fall back to keys
+const KB_EDIT_DEBOUNCE_MS = 80;
+const KB_EDIT_MAX_LEN = 4000;          // same limit the PC uses for the field
 
 // Air mode state.
 let airActive = false;
@@ -397,7 +404,7 @@ function init() {
   el.keyboardPanel = $('#keyboard-panel');
   el.keyboardInput = $('#keyboard-input');
   el.keyboardClose = $('#keyboard-close');
-  el.quickKeys = $('.quick-keys');
+  el.quickKeys = $('#keyboard-panel .quick-keys');
   el.kbOverlay = $('#kb-overlay');
   el.kbInput = $('#kb-input');
   el.kbHint = $('#kb-hint');
@@ -3172,12 +3179,23 @@ function openKeyboardSheet(keyboard) {
   const password = !!(keyboard && keyboard.password);
   const rawText = keyboard && !password && typeof keyboard.text === 'string' ? keyboard.text : '';
   const text = normalizeFieldText(rawText);
+  // The PC placeholder is only a hint: it never becomes real field content.
+  const placeholder = keyboard && !password && text === '' && typeof keyboard.placeholder === 'string'
+    ? keyboard.placeholder
+    : '';
   let caret = 0;
   if (!password && keyboard && Number.isFinite(Number(keyboard.caret))) {
     caret = Math.max(0, Math.min(text.length, Number(keyboard.caret)));
   }
 
+  clearTimeout(kbEditTimer);
+  kbEditInFlight = false;
+  kbEditPending = false;
+  kbEditFailed = false;
+  mirror.kbCanSetValue = !password && !!(keyboard && keyboard.can_set_value);
+
   el.kbInput.value = text;
+  el.kbInput.placeholder = placeholder;
   mirror.previousText = text;
   el.kbHint.hidden = true;
   el.kbHint.textContent = '';
@@ -3211,6 +3229,7 @@ function closeKeyboard() {
     return;
   }
   mirror.keyboardOpen = false;
+  clearTimeout(kbEditTimer);
   el.kbOverlay.hidden = true;
   document.body.classList.remove('kb-open');
   el.keyboardToggle.setAttribute('aria-expanded', 'false');
@@ -3240,19 +3259,31 @@ function isLeftClickAction(action, button) {
     (!button || button === 'left');
 }
 
-/* Every field change becomes type_text/backspace without sending the whole field. */
+/* Every field change becomes set_edit (whole value + caret) when the PC field
+   supports it; otherwise it becomes precise keystrokes. */
 function onKeyboardInput() {
   if (!mirror.keyboardOpen || !token) {
     return;
   }
   const next = el.kbInput.value;
-  const old = mirror.previousText;
-  if (next === old) {
+  if (next === mirror.previousText) {
     return;
   }
+  if (mirror.kbCanSetValue && !kbEditFailed) {
+    mirror.previousText = next;
+    scheduleSetEdit();
+    return;
+  }
+  const old = mirror.previousText;
   mirror.previousText = next;
+  applyKeystrokeDiff(old, next);
+}
 
-  // Common prefix and suffix: the rest was deleted and/or inserted.
+/* Keystroke fallback: the PC caret is unknown, so a plain append/delete at the
+   end only needs backspaces + type_text; an edit in the middle selects all
+   (ctrl_a) and retypes the whole value, which removes the old tail instead of
+   duplicating it. */
+function applyKeystrokeDiff(old, next) {
   let prefix = 0;
   while (prefix < old.length && prefix < next.length && old[prefix] === next[prefix]) {
     prefix += 1;
@@ -3266,15 +3297,100 @@ function onKeyboardInput() {
     suffix += 1;
   }
 
-  const deleted = old.length - prefix - suffix;
-  const inserted = next.slice(prefix, next.length - suffix);
-
+  if (suffix > 0) {
+    queueKeyThenText('ctrl_a', next);
+    return;
+  }
+  const deleted = old.length - prefix;
   for (let i = 0; i < deleted; i += 1) {
     queueKey('backspace');
   }
-  for (let start = 0; start < inserted.length; start += 500) {
-    queueText(inserted.slice(start, start + 500));
+  queueTextInChunks(next.slice(prefix));
+}
+
+/* ctrl_a must reach the PC before the text it replaces, so this goes through
+   the same serialized key chain instead of the fire-and-forget text queue. */
+function queueKeyThenText(key, text) {
+  if (!token) {
+    return;
   }
+  keyboardChain = keyboardChain
+    .catch(() => {})
+    .then(() => sendKeyboardAction('key', { key: key }))
+    .then(() => {
+      let pendingSend = Promise.resolve();
+      for (let start = 0; start < text.length; start += 500) {
+        const chunk = text.slice(start, start + 500);
+        pendingSend = pendingSend.then(() => sendKeyboardAction('type_text', { text: chunk }));
+      }
+      return pendingSend;
+    })
+    .catch(() => {});
+}
+
+function queueTextInChunks(text) {
+  for (let start = 0; start < text.length; start += 500) {
+    queueText(text.slice(start, start + 500));
+  }
+}
+
+/* set_edit: debounced 80 ms, one request in flight and only the latest value
+   waiting behind it (typing never queues up a backlog). */
+function scheduleSetEdit() {
+  if (!mirror.keyboardOpen || !mirror.kbCanSetValue || kbEditFailed) {
+    return;
+  }
+  clearTimeout(kbEditTimer);
+  kbEditTimer = setTimeout(flushSetEdit, KB_EDIT_DEBOUNCE_MS);
+}
+
+function flushSetEdit() {
+  if (!mirror.keyboardOpen || !mirror.kbCanSetValue || kbEditFailed || !token) {
+    return;
+  }
+  if (kbEditInFlight) {
+    kbEditPending = true;
+    return;
+  }
+  const text = el.kbInput.value;
+  if (text.length > KB_EDIT_MAX_LEN) {
+    // Longer than the PC accepts: stop trying and keep the keystroke fallback.
+    kbEditFailed = true;
+    return;
+  }
+  let caret = text.length;
+  if (el.kbInput.selectionStart !== null && el.kbInput.selectionStart !== undefined) {
+    caret = Math.max(0, Math.min(text.length, el.kbInput.selectionStart));
+  }
+  mirror.previousText = text;
+  kbEditInFlight = true;
+
+  keyboardChain = keyboardChain
+    .catch(() => {})
+    .then(() => sendKeyboardAction('set_edit', { text: text, caret: caret }, onSetEditFailure))
+    .catch(() => {})
+    .finally(() => {
+      kbEditInFlight = false;
+      if (kbEditPending) {
+        // The field changed again while this request was flying: send the
+        // latest value (never a queue of intermediate ones).
+        kbEditPending = false;
+        flushSetEdit();
+      }
+    });
+}
+
+/* If set_edit is rejected (no ValuePattern, read-only field, network), warn
+   once and rebuild the PC value with ctrl_a + type_text from now on. */
+function onSetEditFailure() {
+  if (kbEditFailed) {
+    return;
+  }
+  kbEditFailed = true;
+  kbEditPending = false;
+  clearTimeout(kbEditTimer);
+  toast('Exact editing is not available in this field: typing key by key.', 'warning');
+  queueKeyThenText('ctrl_a', el.kbInput.value);
 }
 
 /* Special keys inside the sheet. Backspace/Delete also edit the visible text
@@ -3283,6 +3399,7 @@ function onKeyboardQuickKey(key) {
   if (!mirror.keyboardOpen || !token || !key) {
     return;
   }
+  const editMode = mirror.kbCanSetValue && !kbEditFailed;
   if (key === 'backspace' || key === 'delete') {
     const value = el.kbInput.value;
     const start = el.kbInput.selectionStart === null ? value.length : el.kbInput.selectionStart;
@@ -3302,11 +3419,17 @@ function onKeyboardQuickKey(key) {
       setKeyboardText(next, caret);
     }
     queueKey(key);
+    if (editMode) {
+      scheduleSetEdit(); // resync: the PC key and the local value may differ
+    }
     return;
   }
   if (key === 'enter') {
     insertKeyboardText('\n');
     queueKey('enter');
+    if (editMode) {
+      scheduleSetEdit();
+    }
     return;
   }
   // Tab and arrows only change the focus/caret on the PC.
@@ -3377,7 +3500,7 @@ function flushKeyboardText() {
   }
 }
 
-async function sendKeyboardAction(action, params) {
+async function sendKeyboardAction(action, params, onFailure) {
   if (!token) {
     return;
   }
@@ -3394,6 +3517,9 @@ async function sendKeyboardAction(action, params) {
     }
     if (response.status === 429) {
       toast('Too many requests. Wait a moment.', 'warning');
+      if (onFailure) {
+        onFailure({ status: 429 });
+      }
       return;
     }
     let data = null;
@@ -3403,13 +3529,23 @@ async function sendKeyboardAction(action, params) {
       data = null;
     }
     if (data && data.ok === false) {
-      toast(data.error || 'The PC could not type.', 'error');
+      if (onFailure) {
+        onFailure(data);
+      } else {
+        toast(data.error || 'The PC could not type.', 'error');
+      }
+    } else if (onFailure && !response.ok) {
+      onFailure({ status: response.status });
     }
     if (connected !== true) {
       markConnection(true);
     }
   } catch (error) {
-    warnPointer('Could not type on the PC. Check the connection.', 'error');
+    if (onFailure) {
+      onFailure(null);
+    } else {
+      warnPointer('Could not type on the PC. Check the connection.', 'error');
+    }
   }
 }
 
