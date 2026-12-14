@@ -108,6 +108,9 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.20**: the installer no longer restarts the app by itself after replacing the files
+  (`RestartApplications=no`): the window you get is always a fresh process, so an upgrade cannot
+  leave a half-started instance behind. No API changes.
 - **1.19**: the Mirror tab streams over one WebSocket (`/api/mirror/ws`) and falls back to the HTTP
   `/api/stream` loop on its own when WebSockets are unavailable, so it is smoother and a still screen
   costs nothing; `/api/status` is cached for 2 s (`?fresh=1` forces a snapshot) and the UI stops

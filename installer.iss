@@ -5,7 +5,7 @@
 ; value below. Keep it in sync with VERSION in server.py.
 
 #ifndef AppVersion
-  #define AppVersion "1.19"
+  #define AppVersion "1.20"
 #endif
 
 #define AppName "Phonemote"
@@ -35,7 +35,14 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}
-CloseApplications=yes
+; Do not let Inno Setup use the Restart Manager with this app: a PyInstaller
+; one-file build runs as a bootloader parent plus the real child process, and
+; closing it through the Restart Manager can leave the old process behind while
+; the executable is being replaced. That is what produced the "Failed to load
+; Python DLL" dialog when upgrading an installation that was still running.
+; The [Code] section below stops the old instance explicitly instead.
+CloseApplications=no
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -66,4 +73,23 @@ Filename: "{app}\{#AppExeName}"; Description: "Launch Phonemote (the window show
 
 [Messages]
 WelcomeLabel2=This will install [name/ver] on your computer.%n%nPhonemote lets your phone control this PC. It runs a small web server and keeps a small window with the phone link and QR code; closing the window keeps it running in the background. It uses no external services and needs no Python installation.
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  Command: String;
+begin
+  { A PyInstaller one-file build runs as a bootloader parent plus the real child
+    process, so the old instance has to go away before the executable is
+    replaced. Stop only the copies that run from this installation folder. }
+  Result := '';
+  NeedsRestart := False;
+  Command := '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process -Name phonemote -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq ' + '''' + ExpandConstant('{app}\phonemote.exe') + '''' + ' } | Stop-Process -Force"';
+  if Exec('powershell.exe', Command, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    { Give Windows a moment to release the executable and its _MEI folder. }
+    Sleep(1500);
+  end;
+end;
 
