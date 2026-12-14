@@ -103,6 +103,21 @@ choose **More info > Run anyway**. That is expected until the project has a code
 the task unless the install path changed: the task runs whatever is at that path, so replacing the
 files is enough. After a large version jump, run the task once manually to confirm it starts.
 
+## Recent versions
+
+A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
+version.
+
+- **1.19**: the Mirror tab streams over one WebSocket (`/api/mirror/ws`) and falls back to the HTTP
+  `/api/stream` loop on its own when WebSockets are unavailable, so it is smoother and a still screen
+  costs nothing; `/api/status` is cached for 2 s (`?fresh=1` forces a snapshot) and the UI stops
+  polling while the tab is hidden; the UI files are gzip-compressed with `ETag`/`304` and cached for
+  5 minutes; the frame quality adapts to the connection by itself. Capture is still GDI; DXGI Desktop
+  Duplication is a possible future optimisation.
+- **1.18**: mirror frames are grabbed by a background producer (smoother, still screens free,
+  `ETag`/`304` on `/api/stream`); the desktop window announces new releases with a banner and a
+  desktop notification, plus a Check for updates link.
+
 ## If the banner says an update exists but Download fails
 
 - **No Internet or GitHub blocked**: check the browser can open

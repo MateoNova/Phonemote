@@ -27,16 +27,17 @@ home, start with Tailscale.
 
 The **Mirror** tab (live PC screen) works over the same tunnel as the rest of the app: same URL and
 same token, nothing else to open. But it moves much more bandwidth than the Remote tab: each frame is
-about **80 KB at 1280x720 with JPEG** (Pillow installed) and, at 15-18 fps, active use is around
-1 MB/s; with a lower width it drops to hundreds of KB/s. Because of that:
+about **90 KB at 1280x720 with JPEG** (Pillow installed) and, at 20-30 fps, active use is around
+2 MB/s; with a lower width it drops to hundreds of KB/s. The quality adapts to the connection on its
+own. Because of that:
 
 - On **4G or weak Wi-Fi**, lower the width and quality: the `width`/`quality` parameters of
-  `/api/stream` (the UI already lowers them on its own when the phone is slow to paint) or the default
-  values `stream_width`/`stream_quality` in `config.json`. For example, `stream_width: 960` and
-  `stream_quality: 60` save a lot.
+  `/api/mirror/ws` (the HTTP fallback `/api/stream` takes the same ones; the web UI adapts them on its
+  own anyway) or the default values `stream_width`/`stream_quality` in `config.json`. For example,
+  `stream_width: 960` and `stream_quality: 60` save a lot.
 - **Without Pillow** the Mirror tab is much worse over a tunnel: frames are PNGs of several MB. If you
   are going to use the Mirror tab outside your home, install Pillow on the PC.
-- The 3600 mirror frames/minute are per IP (`stream_requests_per_minute` in `config.json`). With
+- The 3600 mirror frames/minute are per IP (each WebSocket connection spends the same budget; `stream_requests_per_minute` in `config.json`). With
   Tailscale each device keeps its own IP; with Cloudflare or ngrok the server sees every request from
   the tunnel IP, so the limit is shared, just like the rest.
 - The token warning still applies: the tunnel encrypts the transport, it does not replace the token.

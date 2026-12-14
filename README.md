@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.18](https://img.shields.io/badge/API-v1.18-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.19](https://img.shields.io/badge/API-v1.19-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -17,7 +17,7 @@ continuous scrolling (like dragging the browser scrollbar), and **see the PC scr
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 The installed app also opens a small desktop window with the phone link and the QR code; closing that
 window keeps Phonemote running in the background. Everything stays on your local network (or goes
-through a private tunnel). This documentation covers API version **1.18**.
+through a private tunnel). This documentation covers API version **1.19**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -49,7 +49,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
 | **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer, and the cursor map under the pad is interactive: tap or drag it to jump the pointer to that exact spot. Three labelled emoji buttons: 👆 Left, 🖱️ Middle, 👆👆 Right. Drag the vertical scroll bar beside them for smooth, continuous scrolling: the further from the middle, the faster; release to stop, and a quick tap above or below the middle scrolls one step. **Scroll speed** (Slow/Standard/Fast) lives in Settings. A media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel, and the top bar is hidden on this tab to give the touchpad more room. |
-| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC (it opens by itself, prefilled, when you click a text field). A background producer keeps it at 20-30 fps and a still screen sends no data. |
+| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC (it opens by itself, prefilled, when you click a text field). Frames are pushed over one WebSocket as soon as the screen changes (~25 fps at 1280x720), the quality adapts to the connection, and a still screen sends no data. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, the **Keyboard** switch, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, a QR code in the desktop window (installed app) or in the console, and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
@@ -61,10 +61,11 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 - It does not power the PC on from off. With the PC off there is no server; you need a smart plug,
   Ethernet Wake-on-LAN, or to leave the PC on. See
   [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md).
-- It does not stream video or audio: the Mirror tab requests individual frames, without sound and
-  without a continuous stream. One monitor at a time.
+- It does not stream video or audio: the Mirror tab shows individual screen frames, without sound.
+  One monitor at a time.
 - It does not use `/api/screenshot` in the UI: that PNG route is still in the API if you call it by
-  hand, but the web UI only requests frames from `/api/stream` for the Mirror tab.
+  hand. The Mirror tab gets its frames from the `/api/mirror/ws` WebSocket, with the `/api/stream`
+  loop as fallback.
 - It does not provide HTTPS itself. To use it outside your home, use a tunnel (Tailscale, Cloudflare,
   ngrok); see [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md).
 - It does not need administrator rights: it runs on Python 3.12 and its standard library. Pillow is
@@ -143,6 +144,8 @@ If you open the URL without a token (`http://192.168.1.100:8765/`), you get the 
 paste the token from `config.json` and go in. The header button (forget code) clears the token stored
 on that browser. If you open that screen from the PC itself, it also shows the phone QR card.
 
+The web UI is gzip-compressed and cached by the browser for 5 minutes (`Cache-Control` + `ETag`), so only the first load takes long: ~70 KB instead of ~200 KB.
+
 ### Environment variables
 
 | Variable | Effect |
@@ -188,7 +191,7 @@ Phonemote notices new releases in seconds, without polling and without an accoun
 What you see:
 
 - A console run (from source or started with `--console`) prints
-  `Update available: vX.Y (you have v1.18) -> <release url>` when a check finds a newer release.
+  `Update available: vX.Y (you have v1.19) -> <release url>` when a check finds a newer release.
 - The installed app's desktop window marks it too: an amber **Phonemote vX.Y.Z is available - click to
   update** banner at the top, a one-time toast in the bottom-right corner of the screen when the release
   is detected while the app runs, and a **Check for updates** link that reports
@@ -196,7 +199,7 @@ What you see:
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.18).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.19).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
@@ -228,7 +231,7 @@ fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
 ## The window
 
-The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.18**:
+The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.19**:
 
 - A status dot and **Phonemote is running** with the version, and ``<machine> · N monitor(s)`` below it.
 - Update alerts: when a newer release is known, an amber banner reads **Phonemote vX.Y.Z is available -
@@ -295,6 +298,10 @@ name, the user and whether there is a connection to the PC; it is hidden on the 
 space goes to the touchpad, and it comes back on the other tabs. A banner at the top appears while
 `safe_mode` is active.
 
+The status line refreshes every 5 s while the page is visible; `/api/status` is cached for 2 s on the
+server. When the browser tab goes to the background, the polling and the Mirror stream stop until you
+come back.
+
 ## Your phone as a remote
 
 The **Remote** tab turns your phone into a laptop-style touchpad for the PC:
@@ -352,11 +359,15 @@ cursor does not build up lag.
 ## See and control your PC from your phone
 
 The **Mirror** tab shows the PC screen live and turns the phone into an absolute mouse: you do not
-move a relative cursor, you touch the exact spot. Since 1.18 the screen is grabbed by a background
-producer, so each request hands over the newest frame instead of waiting for a capture. On the same
-Wi-Fi, with Pillow installed, the usual result at 1280 px on a 1080p screen is 20-30 painted frames
-per second. A still screen costs no bandwidth: the phone keeps the frame it already shows and the
-producer stops by itself after 5 s without requests.
+move a relative cursor, you touch the exact spot. Since 1.19 the frames travel over one WebSocket
+(`/api/mirror/ws`): the server pushes a binary JPEG/PNG only when the screen changes, so there is no
+per-frame request or `304` round trip. On the same Wi-Fi, with Pillow installed, at 1280 px on a
+1080p screen the usual result is about 25 frames per second (up to `stream_fps`, 30 by default). A
+still screen costs no bandwidth: the phone keeps the frame it already shows. If WebSockets cannot be
+used, the app falls back automatically to the `/api/stream` loop; add `?transport=http` to the URL to
+force it. The quality adapts by itself to the connection (JPEG quality 50-85 in steps of 5, width
+960-1280 on a slow link, at most one change every 2 s). Capture is GDI today (~26 ms at 1280 px);
+DXGI Desktop Duplication is future work, not implemented.
 
 - **Short tap**: left click right at the tapped spot.
 - **Double tap**: double click.
@@ -376,10 +387,10 @@ producer stops by itself after 5 s without requests.
   the screen has not changed and nothing is being sent. If the phone cannot keep up, lower the width
   and quality on its own.
 
-The stream only runs while the Mirror tab is open: switching tabs or minimizing the app stops it, and
-no lag builds up because each frame is requested after the previous one has been painted. When the
-screen does not change the phone repeats its `ETag` and the server answers `304` with no body, so the
-request costs almost nothing.
+The stream only runs while the Mirror tab is open and the page is visible: switching tabs or
+minimizing the app closes the WebSocket (the fallback loop stops too), and no lag builds up because
+only the newest frame is painted. With the HTTP fallback, when the screen does not change the phone
+repeats its `ETag` and the server answers `304` with no body.
 
 > [!WARNING]
 > The Mirror tab and its keyboard give full control of the PC (mouse, keystrokes and text). Use it
@@ -414,13 +425,16 @@ you close it with Escape.
 - **Decent Wi-Fi**: the Mirror tab moves about 90 KB per frame at 1280x720 with JPEG (hundreds of KB/s
   during active use); a still screen sends nothing, so an idle desktop costs no bandwidth. On 4G or
   weak Wi-Fi, lower the width.
-- **Producer**: the background grabber runs at up to `stream_fps` frames per second (default 30); set
+- **Transport**: the WebSocket pushes frames at up to `stream_fps` frames per second (default 30); if
+  WebSockets are not available, the fallback requests a frame every ~120 ms (~8 fps). Set
   `stream_producer` to `false` in `config.json` to capture on demand instead (simpler, slower).
-- **Lower `width`/`quality`** if the network cannot keep up. The phone already does this on its own
-  when it detects slow cycles; you can also change the defaults in the Mirror controls of the
-  **Settings** tab (see [Settings](#settings)) or in `config.json` (`stream_width`, `stream_quality`, `stream_fps`).
-- **Limits**: 3600 mirror frames/minute per IP, one monitor at a time, and the stream only runs with
-  the tab open. Past the limit the server answers 429.
+- **Lower `width`/`quality`** if the network cannot keep up: the app adapts the JPEG quality between 50
+  and 85 by itself and lowers the width to 960 px on a slow link, at most one change every 2 s. You can
+  also change the base values in the Mirror controls of the **Settings** tab (see [Settings](#settings))
+  or in `config.json` (`stream_width`, `stream_quality`, `stream_fps`).
+- **Limits**: 3600 mirror frames/minute per IP (the WebSocket spends the same budget per connection),
+  one monitor at a time, and the stream only runs with the tab open and the page visible. Past the
+  limit the server answers 429.
 
 ## Settings
 
@@ -441,7 +455,7 @@ changes restart the live stream.
 | **Keyboard** | **Open the keyboard when I click a text field** (default on) | After a left click on a text field on the PC (Mirror tap, touchpad tap or the **Left** button), open the phone keyboard prefilled with the text already in that field. Turned off, the keyboard only opens with the **⌨ Keyboard** button (still prefilled). |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.18 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.19 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -608,17 +622,20 @@ two servers really run, they are probably on different ports; check
 purpose so the server always runs on the expected version.
 
 **401 / 429.** 401 = invalid token (reopen the magic link). 429 = you hit the per-IP limit: 600 general
-requests/minute, 6000 pointer actions or 3600 mirror frames; wait a minute.
+requests/minute, 6000 pointer actions or 3600 mirror frames (HTTP or WebSocket); wait a minute.
 
 **The Mirror tab is choppy or slow to paint.** 1) Check that Pillow is installed:
 `py -3.12 -c "import PIL; print(PIL.__version__)"`. Without Pillow frames are PNGs of several MB.
-2) Lower the width or quality (`stream_width`/`stream_quality` in config, or the URL parameters).
-3) A slow tunnel hurts the Mirror tab: Tailscale goes direct; Cloudflare/ngrok add a hop. 4) Move
-closer to the router: the Mirror tab moves more data than the Remote tab.
+2) The quality adapts automatically; to force lighter frames, lower the width or quality
+(`stream_width`/`stream_quality` in config, or the URL parameters). 3) A slow tunnel hurts the Mirror
+tab: Tailscale goes direct; Cloudflare/ngrok add a hop. 4) Move closer to the router: the Mirror tab
+moves more data than the Remote tab. If a proxy blocks WebSockets, the app falls back to the
+`/api/stream` loop on its own; `?transport=http` forces it.
 
 **The Mirror tab does not connect.** Check `Invoke-RestMethod http://127.0.0.1:8765/api/health` and
 request a frame by hand: `http://127.0.0.1:8765/api/stream?t=TOKEN`. A 429 means you passed the 3600
-frames/minute; a 400 means checking `monitor` or `format`.
+frames/minute; a 400 means checking `monitor` or `format`. If the WebSocket is blocked, add
+`?transport=http` to the URL to use the HTTP loop.
 
 **The Remote touchpad is laggy, too fast, too slow, the cursor overshoots or cannot reach the far
 corners.** It sends many small requests; check that you are not going through a slow tunnel (Tailscale
@@ -641,16 +658,20 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.18"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.18`). |
-| `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`), `X-Capture-Time` (ms) and `ETag` headers. Since 1.18 a background producer (up to `stream_fps`, default 30) supplies the newest frame; sending the `ETag` back in `If-None-Match` answers `304` with no body while the screen has not changed. Its own limit: `stream_requests_per_minute` (3600/min). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.19"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.19`). Cached for 2 s on the server; add `?fresh=1` to force a fresh snapshot (a successful action also invalidates it). The web UI polls it every 5 s while the page is visible and pauses while it is hidden. |
+| `GET /api/stream` | One Mirror frame, the fallback when WebSockets cannot be used. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`), `X-Capture-Time` (ms) and `ETag` headers. A background producer (up to `stream_fps`, default 30) supplies the newest frame; sending the `ETag` back in `If-None-Match` answers `304` with no body while the screen has not changed. Its own limit: `stream_requests_per_minute` (3600/min). |
+| `GET /api/mirror/ws` | WebSocket upgrade request (token in `?t=` or `X-Token`). Same `monitor`, `width`, `quality` and `format` parameters as `/api/stream`. Pushes binary JPEG/PNG frames as soon as the screen changes, at up to `stream_fps` (default 30; about 25 fps measured at 1280x720 q70); nothing is sent while the screen is still. Answers ping frames and closes cleanly; the per-connection frame budget uses `stream_requests_per_minute`. 401 without a valid token, 400 without the WebSocket upgrade headers. This is what the web UI uses; `/api/stream` remains the fallback. |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.18","latest":"1.18.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.19","latest":"1.19.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
 | `GET /api/focus` | Requires a token. Returns `{"ok":true,"keyboard":{...}}` for the control that currently has the PC keyboard focus: `editable`, `password`, `control`, `text` (up to 4000 characters, `\r\n` line endings), `caret` (insertion offset from the start) and `truncated`. Used by the phone keyboard to reopen with the text that is already on the PC. `editable` is false when the focus is not a text field, when UI Automation is unavailable or when `auto_keyboard` is off; password fields report `password: true` and an empty `text`. |
 | `POST /api/gui/show` | Brings the running window back to the screen; this is how the app re-opens itself when you launch it again. No token, but only accepted from this machine (403 from the network) and 409 when the instance runs in console mode and has no window. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. Left clicks (`click`, `click_at`, `double_click` with the left button) also carry a `keyboard` object like the one from `GET /api/focus`, so the phone can open its keyboard with the text already in the field that was just clicked; right and middle clicks never include it. |
 
+The UI files (HTML, CSS, JS, SVG, JSON, webmanifest) are gzip-compressed when the browser supports it
+and sent with `Cache-Control: public, max-age=300` and an `ETag`: the first load is the slow one (~70 KB
+gzipped instead of ~200 KB) and a returning phone revalidates with `304` while nothing changed.
 Screenshots are cached for 1 second at most; stream frames are not cached (`no-store`). Neither
 upscales the image: if you request more width than the monitor, you get the real size.
 
@@ -688,8 +709,8 @@ and the cursor map use the `_at` variants with `monitor`, `nx` and `ny`.
 
 Per-IP limits: `requests_per_minute` (default 600) for general requests, 6000/min for pointer actions
 (`move_mouse`, `scroll`, `scroll_start`, `scroll_stop`, `click`, `double_click`, `mouse_down`,
-`mouse_up` and the `*_at` variants), which do not spend the general quota, and 3600/min for `/api/stream`. Past the limit the server answers
-429.
+`mouse_up` and the `*_at` variants), which do not spend the general quota, and 3600/min for
+`/api/stream` (per WebSocket connection on `/api/mirror/ws`). Past the limit the server answers 429.
 
 Actions that shut down, restart, sleep, lock or sign out return `403` while `safe_mode` is active. With
 `MANDO_DRY_RUN=1` nothing real is executed.
@@ -748,7 +769,7 @@ phonemote/
   build_windows.ps1    builds phonemote.exe and the installer locally
   installer.iss        Inno Setup script for the installer
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.18
+  CONTRACT.md          API contract v1.19
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md
