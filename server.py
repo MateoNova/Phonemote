@@ -43,7 +43,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.23"
+VERSION = "1.24"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -114,7 +114,7 @@ AVAILABLE_ACTIONS = [
     "move_mouse", "scroll", "scroll_start", "scroll_stop",
     "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
-    "key", "type_text", "set_edit",
+    "key", "alt_tab", "type_text", "set_edit",
 ]
 
 # Pointer actions: the touch pad and the mirror send many per second, so they
@@ -637,6 +637,14 @@ if IS_WINDOWS:
         _press_vk(vk)
         _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
 
+    def _alt_tab() -> None:
+        """Switch to the previous window: hold Alt, tap Tab and release Alt."""
+        hold = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(0x12, 0, 0, 0, 0)))
+        release = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(0x12, 0, 0x0002, 0, 0)))
+        _user32.SendInput(1, ctypes.byref(hold), ctypes.sizeof(INPUT))
+        _press_vk(0x09)
+        _user32.SendInput(1, ctypes.byref(release), ctypes.sizeof(INPUT))
+
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
         _user32.mouse_event(flags, dx, dy, data, 0)
 
@@ -686,6 +694,9 @@ else:  # pragma: no cover - the project is Windows-only
         raise OSError("Windows only")
 
     def _press_combo(vk: int, modifier: str) -> None:
+        raise OSError("Windows only")
+
+    def _alt_tab() -> None:
         raise OSError("Windows only")
 
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
@@ -887,6 +898,10 @@ def _capture_bgra(width_max: int = 1600, monitor: int | None = None,
     gdi32.SelectObject.restype = ctypes.c_void_p
     gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     gdi32.SetStretchBltMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    gdi32.BitBlt.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
+    ]
     gdi32.StretchBlt.argtypes = [
         ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
         ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.DWORD,
@@ -928,12 +943,17 @@ def _capture_bgra(width_max: int = 1600, monitor: int | None = None,
         if not bitmap or not bits:
             raise OSError("CreateDIBSection failed")
         previous = gdi32.SelectObject(mem_dc, bitmap)
-        gdi32.SetStretchBltMode(mem_dc, blit_mode)
-        ok = gdi32.StretchBlt(mem_dc, 0, 0, width, height, screen_dc,
-                              vx, vy, vw, vh, 0x00CC0020)  # SRCCOPY
+        if width == vw and height == vh:
+            # Same size as the source: BitBlt avoids the stretch filter entirely.
+            ok = gdi32.BitBlt(mem_dc, 0, 0, width, height, screen_dc,
+                              vx, vy, 0x00CC0020)  # SRCCOPY
+        else:
+            gdi32.SetStretchBltMode(mem_dc, blit_mode)
+            ok = gdi32.StretchBlt(mem_dc, 0, 0, width, height, screen_dc,
+                                  vx, vy, vw, vh, 0x00CC0020)  # SRCCOPY
         gdi32.SelectObject(mem_dc, previous)
         if not ok:
-            raise OSError("StretchBlt failed")
+            raise OSError("screen blit failed")
         return width, height, ctypes.string_at(bits, width * height * 4)
     finally:
         if bitmap:
@@ -969,8 +989,14 @@ def stream_frame(monitor: int | None = None, width: int = 1280, quality: int = 7
         if _PIL_IMAGE is None:
             raise ActionError("jpeg format is not available (Pillow is missing)", 400)
         try:
-            image = _PIL_IMAGE.frombuffer("RGBA", (real_width, real_height), data, "raw", "BGRA", 0, 1)
-            image = image.convert("RGB")
+            try:
+                # The capture buffer is little-endian BGRX: building the RGB image
+                # straight from it skips the RGBA->RGB copy (3-4 ms per 1080p frame).
+                image = _PIL_IMAGE.frombuffer(
+                    "RGB", (real_width, real_height), data, "raw", "BGRX", 0, 1)
+            except (ValueError, OSError):  # very old Pillow without the BGRX unpacker
+                image = _PIL_IMAGE.frombuffer(
+                    "RGBA", (real_width, real_height), data, "raw", "BGRA", 0, 1).convert("RGB")
             output = io.BytesIO()
             image.save(output, "JPEG", quality=quality, optimize=False)
             body = output.getvalue()
@@ -1459,6 +1485,11 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
             return {"message": f"[dry-run] key {name}"}
         _press_vk(vk)
         return {"message": f"key {name}"}
+    if action == "alt_tab":
+        if is_dry_run():
+            return {"message": "[dry-run] alt+tab"}
+        _alt_tab()
+        return {"message": "alt+tab"}
     if action == "set_edit":
         text = data.get("text")
         if not isinstance(text, str):

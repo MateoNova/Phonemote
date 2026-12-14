@@ -663,6 +663,13 @@ class TestStream(unittest.TestCase):
         status, _ = self.s.action("key", key="control")
         self.assertEqual(status, 400)
 
+    def test_alt_tab_action(self):
+        """v1.24: the phone can switch windows with Alt+Tab."""
+        self.assertIn("alt_tab", server.AVAILABLE_ACTIONS)
+        status, data = self.s.action("alt_tab")
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+
     def test_absolute_actions(self):
         available = len(server.monitor_regions())
         if available == 0:

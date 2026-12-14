@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.23
+# Phonemote HTTP API — v1.24
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -69,7 +69,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.20"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.24"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -97,7 +97,7 @@ the phone polls every 5 s, so the cache is invisible to users. Add `?fresh=1` to
 force a recomputation right after an action.
 ```json
 {
-  "ok": true, "version": "1.20",
+  "ok": true, "version": "1.24",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -132,8 +132,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.23", "latest": "1.23.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.23.0",
+  "ok": true, "enabled": true, "current": "1.24", "latest": "1.24.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.24.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }
@@ -228,6 +228,7 @@ JSON body `{"action": "<name>", ...params}`. Responses:
 | `mouse_down_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and presses (drag) at that position |
 | `mouse_up_at` | `monitor`, `nx`, `ny`, `button` (`left`\|`right`\|`middle`) | moves and releases at that position |
 | `key` | `key`: `enter`\|`tab`\|`escape`\|`backspace`\|`delete`\|`left`\|`right`\|`up`\|`down`\|`home`\|`end`\|`page_up`\|`page_down`\|`f1`..`f12`\|`ctrl_a` | SendInput with a virtual-key code (for the Mirror keyboard); `ctrl_a` selects everything so the phone can replace the text of a field it cannot write directly |
+| `alt_tab` | — | switches to the previous window (hold Alt, tap Tab, release Alt); the Remote and Mirror tabs both show a button for it |
 | `type_text` | `text` (≤ 500 chars) | SendInput unicode per character |
 | `set_edit` | `text` (≤ 4000 chars), `caret` (0..4000) | writes the whole value of the focused text control through UI Automation's ValuePattern and then puts the PC caret at `caret` (`{CTRL}+{HOME}` + `{RIGHT}` via the helper). This is what keeps the phone and the PC in sync when the user edits the middle of the text: no duplicated characters. 409 `code` when the control cannot be written that way (the phone falls back to `ctrl_a` + `type_text`) and 409 when the helper is not running |
 
@@ -271,8 +272,14 @@ piles up.
   over the newest frame instead of waiting for a grab (~25-40 ms). Producers stop
   by themselves after 5 s without requests. With `stream_producer: false` the
   request captures the frame itself (slower but simpler).
-- Frames are captured with the fast `StretchBlt` COLORONCOLOR mode (about half the
-  cost of HALFTONE); `/api/screenshot` keeps HALFTONE for quality.
+- Frames are captured with a same-size `BitBlt` when no scaling is needed and with
+  the fast `StretchBlt` COLORONCOLOR mode when the phone asks for a smaller width
+  (about half the cost of HALFTONE); `/api/screenshot` keeps HALFTONE for quality.
+- JPEG frames are built straight from the BGRX capture buffer (no RGBA→RGB copy),
+  which saves 3-4 ms per 1080p frame. Since 1.24 the phone picks the width itself
+  (the Settings "Width: Auto" option matches its own screen, typically 960-1280 px)
+  because a 1920 px frame has ~3x the bytes and decode work for no visible gain on
+  a phone screen; picking 1920 remains possible for large tablets or zoomed use.
 - Repeating `If-None-Match: <ETag>` when the screen has not changed answers
   `304` with no body (the phone keeps the frame it already shows: no decode, no
   paint, no bandwidth). It is the phone that must send the header.
