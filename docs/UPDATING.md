@@ -108,6 +108,14 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.27**: **away mode**: a new card in the desktop window with an on/off switch, the away link, a
+  **Copy away link** button and its own QR code. While `away_mode` is off (the default), clients from
+  outside the local network are refused with `403` before the token check — only `GET /api/health`
+  stays open — so a forgotten tunnel exposes nothing; the LAN link does not change. When it is on, the
+  away link comes from `away_url` or, with Tailscale installed, from the tailnet IP
+  (`http://100.x.y.z:8765/?t=TOKEN`, WireGuard-encrypted, no router ports); `/api/status` reports the
+  state in the new `away` field and `MANDO_AWAY_MODE`/`MANDO_AWAY_URL` override it for one run. Same
+  exe and installer: after updating, open the window and turn away mode on when you leave.
 - **1.26**: security hardening: every response now carries a strict CSP (no inline script or
   style), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
   `Permissions-Policy` and `Cross-Origin-Resource-Policy: same-origin`; the Mirror WebSocket refuses

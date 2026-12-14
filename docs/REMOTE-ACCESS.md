@@ -9,6 +9,11 @@ check only contacts GitHub, and the access methods below keep working after an u
 > header. That is why, outside the LAN, you should use an encrypted tunnel or a VPN. Never expose the
 > port directly.
 
+Phonemote **v1.27** adds **away mode**: unless you turn it on, every client from outside the local
+network is refused with `403` before the token check (only `GET /api/health` stays open). A tunnel
+alone is therefore not enough: turn away mode on when you leave home and off when you are back. See
+[Away mode: the switch for outside clients](#away-mode-the-switch-for-outside-clients).
+
 ## Quick comparison
 
 | Option | Cost | Admin rights? | Encryption | Stable URL | Risk |
@@ -21,7 +26,30 @@ check only contacts GitHub, and the access methods below keep working after an u
 | Open a port on the router | 0 | Yes (router) | No | Yes with dynamic DNS | High |
 
 For everyday use at home you need none of this: `http://192.168.1.100:8765/?t=TOKEN`. For outside your
-home, start with Tailscale.
+home, install Tailscale on the PC and on the phone and turn away mode on; the window then shows the
+away link and its QR code.
+
+## Away mode: the switch for outside clients
+
+The same phone page and the same token work from anywhere, but the server only serves clients outside
+the local network when away mode is on (`away_mode` in `config.json`, default `false`).
+
+- **Off (default)**: loopback and private LAN addresses work as always; any other client — a forwarded
+  port, a tunnel, even a Tailscale `100.64/10` address — gets HTTP `403` **before** the token is
+  checked, and only `GET /api/health` stays reachable. A forgotten tunnel exposes nothing useful.
+- **On**: LAN clients keep working and the server publishes an **away link**: `away_url` from the
+  config when set; otherwise `http://<tailnet-ip>:8765/?t=TOKEN` when the Tailscale CLI is installed
+  (the traffic then travels inside WireGuard); otherwise there is none.
+- **Where to see it**: the **AWAY MODE** card in the desktop window shows the state line, the away
+  link, **Copy away link**, a QR code and a **Turn away mode on/off** button that saves the change to
+  `config.json` immediately. From source, set `"away_mode": true` by hand and restart, or run with
+  `MANDO_AWAY_MODE=1` (`MANDO_AWAY_URL=...` overrides the link for that run).
+- **`public_url` vs `away_url`**: `public_url` is encoded in the main phone link and its QR card on the
+  LAN; `away_url` is the away link. With Tailscale you normally need neither, because the tailnet IP is
+  detected automatically; setting `away_url` keeps the link stable if that IP ever changes.
+- **A gate, not extra authentication**: the token is still the only secret, the tunnel still provides
+  the encryption, and the LAN link does not change. The away link is just another URL for the same
+  server.
 
 ## The Mirror tab over a tunnel
 
@@ -112,16 +140,32 @@ No port is opened on the router, traffic is end-to-end encrypted and it is free 
 
 ### Usage
 
-```
-http://100.101.102.103:8765/?t=TOKEN
+1. On the PC, sign in once: `tailscale up` (it prints the login URL if you are not signed in yet) and
+   check the address with `tailscale ip -4` → `100.101.102.103`.
+2. Open the Phonemote window and turn **away mode on** in the **AWAY MODE** card. With Tailscale
+   installed the card builds the away link for you (`http://100.101.102.103:8765/?t=TOKEN`) and draws
+   its QR code; **Copy away link** or scan the QR with the phone, which must have the Tailscale VPN on.
+3. That is all: the away link works wherever the phone is, and the LAN link
+   (`http://192.168.1.100:8765/?t=TOKEN`) keeps working at home. Turn away mode off when you are back.
+
+If you prefer the config file: set `"away_mode": true` (optionally `"away_url"`) and restart. The same
+for one run with `MANDO_AWAY_MODE=1` / `MANDO_AWAY_URL=...`.
+
+### `tailscale serve` / `tailscale funnel` (optional HTTPS)
+
+```powershell
+tailscale serve --bg 8765     # HTTPS inside your tailnet only
+tailscale funnel --bg 8765    # HTTPS reachable from the public Internet
 ```
 
-Replace `100.101.102.103` with the output of `tailscale ip -4` and `TOKEN` with the one from
-`config.json`. On the phone, with the Tailscale VPN on, it works wherever you are.
+`serve` gives `https://my-pc.tailxxxx.ts.net/?t=TOKEN`: put that URL in `away_url` and turn away mode on
+if you want the window to show it. Requests forwarded by `serve` arrive from the PC itself, so they are
+treated as local and the away-mode gate does not block them; being in the tailnet is the access control
+there. `funnel` opens the app to the public Internet, which is the same risk as opening a port: use it
+only if you really need it, with `safe_mode` on and the token treated as a password.
 
-To make the QR code point at the tunnel, put that URL in `public_url` (see
-[QR code and `public_url`](#qr-code-and-public_url)). If you use `tailscale serve`, the HTTPS URL would
-be `https://my-pc.tailxxxx.ts.net/?t=TOKEN`.
+Without `serve`, the away link is plain HTTP over the encrypted tailnet: the WireGuard path protects
+the token in transit, and no browser padlock is involved.
 
 ### Details and risks
 
@@ -190,6 +234,10 @@ Exposes the local server through Cloudflare's network without opening ports or t
    If you want the QR code to point here, copy that URL (with `/?t=TOKEN`) into `public_url`; remember
    that it changes when `cloudflared` restarts.
 
+   For away mode, put the same URL in `away_url` and turn away mode on: the temporary URL then becomes
+   the away link and its QR code in the window. Because it changes on every run, re-copy it (or set
+   `MANDO_AWAY_URL`) each time.
+
 ### Quick tunnel limitations and risks
 
 - The URL **changes every time** you restart `cloudflared`, and it stops working if you close that
@@ -254,6 +302,10 @@ If you want the tunnel to start on its own, create a user scheduled task (like `
 runs `cloudflared tunnel run mando`. The Windows service mode (`cloudflared service install`) does
 require administrator rights.
 
+With a stable hostname, set `"away_url": "https://mando.yourdomain.com/?t=TOKEN"` and turn away mode
+on: the window shows that away link and its QR code, and the public hostname keeps working as long as
+the tunnel runs.
+
 ---
 
 ## (d) ngrok
@@ -276,6 +328,7 @@ Similar to Cloudflare quick tunnel, with a free account.
 4. Copy the `https://xxxx-xx-xx-xx-xx.ngrok-free.app` URL and add `/?t=TOKEN`.
 
    For the QR code, put that full URL in `public_url` (it changes every time ngrok starts).
+   For away mode, put it in `away_url` and turn away mode on instead.
 
 ### Limitations and risks
 
@@ -430,9 +483,15 @@ tailscale ip -4
 
 ## Recommendation
 
-- **At home**: direct link to the local IP. Nothing else.
-- **Outside your home**: Tailscale. Free, encrypted, no ports to open and a stable IP.
-- **If you cannot install Tailscale on the PC**: Cloudflare Tunnel in quick mode for a short while, or
-  better with your own domain + Access for continuous use.
+- **At home**: the direct LAN link and the window QR code. Away mode stays off; nothing changes.
+- **Outside your home**: Tailscale on the PC and the phone, then turn **away mode on** in the window and
+  use the away link or its QR code. Free, encrypted (WireGuard), no router ports and a stable
+  `100.x.y.z` address; turn away mode off when you are back.
+- **If you want the browser padlock**: `tailscale serve --bg 8765` and put the HTTPS URL in
+  `away_url`. `tailscale funnel` only if you really need public access.
+- **If you cannot install Tailscale on the PC**: Cloudflare Tunnel in quick mode for a short while
+  (`away_url` + away mode on, the URL changes each run), or better with your own domain + Access for
+  continuous use; ngrok is the same idea.
 - **Opening the port**: only with HTTPS in front and being aware of the risk. It is not the recommended
-  route for an app that gives full control of the mouse and the screen.
+  route for an app that gives full control of the mouse and the screen; with away mode off, a public
+  port answers `403` anyway, but do not rely on that as security.

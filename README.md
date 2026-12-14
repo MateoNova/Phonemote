@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.26](https://img.shields.io/badge/API-v1.26-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.27](https://img.shields.io/badge/API-v1.27-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -17,7 +17,7 @@ continuous scrolling (like dragging the browser scrollbar), and **see the PC scr
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 The installed app also opens a small desktop window with the phone link and the QR code; closing that
 window keeps Phonemote running in the background. Everything stays on your local network (or goes
-through a private tunnel). This documentation covers API version **1.26**.
+through a private tunnel). This documentation covers API version **1.27**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -29,6 +29,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 - [Quick start](#quick-start)
 - [Install and update](#install-and-update)
 - [The window](#the-window)
+- [Using Phonemote away from home](#using-phonemote-away-from-home)
 - [Using the web app](#using-the-web-app)
 - [Your phone as a remote](#your-phone-as-a-remote)
 - [See and control your PC from your phone](#see-and-control-your-pc-from-your-phone)
@@ -53,6 +54,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size** (Auto by default), the **Keyboard** switch, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, a QR code in the desktop window (installed app) or in the console, and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
+| **Away mode** | A switch in the desktop window for reaching the PC from outside your home through Tailscale (WireGuard) or another tunnel: the same phone UI, the same token and an *away link* with its own QR code. While away mode is off, clients from outside the local network are refused with `403` before the token check, so a leftover tunnel exposes nothing; on the LAN nothing changes. |
 | **Desktop window** | The installed app opens a small window with the phone link and the QR code, and announces new releases there: an amber banner, a one-time toast and a **Check for updates** link. Closing it keeps Phonemote running in the background with an icon in the system tray; opening the app again from the Start menu or the tray menu brings it back. |
 | **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
 
@@ -67,7 +69,8 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
   hand. The Mirror tab gets its frames from the `/api/mirror/ws` WebSocket, with the `/api/stream`
   loop as fallback.
 - It does not provide HTTPS itself. To use it outside your home, use a tunnel (Tailscale, Cloudflare,
-  ngrok); see [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md).
+  ngrok); see [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md). **Away mode** decides which clients are
+  served; it does not encrypt or authenticate anything by itself.
 - It does not need administrator rights: it runs on Python 3.12 and its standard library. Pillow is
   optional: if installed, the Mirror tab is much smoother (see [Smoothness tips](#smoothness-tips)).
 
@@ -152,6 +155,8 @@ The web UI is gzip-compressed and cached by the browser for 5 minutes (`Cache-Co
 |---|---|
 | `MANDO_TOKEN` | Overrides the `token` from `config.json` for that run. |
 | `MANDO_PUBLIC_URL` | Overrides `public_url` from `config.json` for that run. |
+| `MANDO_AWAY_MODE` | Overrides `away_mode` for that run (`1`, `true`, `yes`, `on` turn it on). |
+| `MANDO_AWAY_URL` | Overrides `away_url` from `config.json` for that run. |
 | `MANDO_DRY_RUN=1` | Runs no real actions: answers `[dry-run] <action>`. Handy for testing. |
 | `MANDO_UPDATE_URL` | Overrides the GitHub Releases API URL used by the update check (tests and offline mirrors). |
 | `MANDO_UPDATE_FEED_URL` | Overrides the public GitHub release feed URL used by the push event and the fallback check (tests and self-hosted mirrors). |
@@ -191,7 +196,7 @@ Phonemote notices new releases in seconds, without polling and without an accoun
 What you see:
 
 - A console run (from source or started with `--console`) prints
-  `Update available: vX.Y (you have v1.26) -> <release url>` when a check finds a newer release.
+  `Update available: vX.Y (you have v1.27) -> <release url>` when a check finds a newer release.
 - The installed app's desktop window marks it too: an amber **Phonemote vX.Y.Z is available - click to
   update** banner at the top, a one-time toast in the bottom-right corner of the screen when the release
   is detected while the app runs, and a **Check for updates** link that reports
@@ -199,7 +204,7 @@ What you see:
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.26).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.27).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
@@ -232,7 +237,7 @@ fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
 ## The window
 
-The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.26**:
+The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.27**:
 
 - A status dot and **Phonemote is running** with the version, and ``<machine> · N monitor(s)`` below it.
 - Update alerts: when a newer release is known, an amber banner reads **Phonemote vX.Y.Z is available -
@@ -243,6 +248,11 @@ The installed app (portable `.exe` or installer) opens a small dark window title
 - The phone link in a read-only field, with **Copy link** and **Open in browser**.
 - The QR code of that link, with **Scan this code with your phone, or copy the link.** and **Both must
   be on the same Wi-Fi network.**
+- An **AWAY MODE** card under the QR: the state line (**Away mode is ON - this link works from any
+  network** in green, or **Away mode is off - this link only works on the local network** in grey), the
+  away link in a read-only field with a **Copy away link** button, a **Turn away mode on/off** button
+  that saves `away_mode` in `config.json` immediately, and a QR code of the away link (hidden when
+  there is none). The link comes from `away_url` when set, or from Tailscale when it is installed.
 - **Hide window** and **Quit Phonemote** at the bottom.
 
 **Closing the window (X) does not stop Phonemote**: it hides the window, the server keeps running in
@@ -281,6 +291,32 @@ console stays open); `--background` starts with the window hidden, `--gui` force
 **Rotating the token.** `--rotate-token` writes a new token into `config.json` and exits: the
 installed app shows the new link in a message box (from source it prints to the console). Restart
 Phonemote to apply it; the old link stops working.
+
+## Using Phonemote away from home
+
+At home the phone talks to the PC over the same Wi-Fi, and the phone link is the local one
+(`http://192.168.1.100:8765/?t=TOKEN`). **Away mode** is the switch that lets the same link work from
+any network, through a tunnel. It is off by default and nothing changes on the LAN when it is on.
+
+- **While away mode is off**, clients whose address is not loopback or a private LAN address are
+  refused with `403` **before** the token is checked; only `GET /api/health` stays open. That means an
+  old forwarded port or a forgotten tunnel answers nothing useful.
+- **Turning it on** publishes an *away link*: a full URL with the token, shown in the **AWAY MODE**
+  card of the desktop window with its own QR code and a **Copy away link** button. The **Turn away
+  mode on/off** button saves the change to `config.json` immediately; from the config file set
+  `"away_mode": true` instead, or use `MANDO_AWAY_MODE=1` for one run.
+- **Tailscale is the recommended tunnel**: install it on the PC and on the phone, sign in with the
+  same account and leave the VPN on. With Tailscale installed, the away link is built for you from the
+  tailnet IP (`http://100.x.y.z:8765/?t=TOKEN`, encrypted by WireGuard, no router ports). Otherwise
+  set `away_url` to your own tunnel URL (`https://.../?t=TOKEN`); if the URL has no `t=`, the token is
+  appended.
+- **Other options**: `tailscale serve`/`tailscale funnel` or a Cloudflare Tunnel (quick tunnel needs no
+  account) also work; put the HTTPS URL in `away_url` and turn away mode on. Step-by-step for each:
+  [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md). Opening a port on the router is not recommended.
+- **The token is still the password.** The tunnel encrypts the path, it does not authenticate you; a
+  leaked away link gives full control. Do not screenshot it or paste it in public; if it may have
+  leaked, run `--rotate-token` (see above) and restart. Keep Phonemote updated, and turn away mode off
+  again when you are back: at home you only need the LAN link, which never changes.
 
 ## Using the web app
 
@@ -511,7 +547,7 @@ changes restart the live stream.
 | **Keyboard** | **Open the keyboard when I click a text field** (default on) | After a left click on a text field on the PC (Mirror tap, touchpad tap or the **Left** button), open the phone keyboard with the text already in that field; an empty field with hint text shows the hint in grey, never as content. Turned off, the keyboard only opens with the **⌨ Keyboard** button (same pre-fill). |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.26 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.27 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -541,6 +577,8 @@ It is created on first run. Main fields:
 | `stream_producer` | `true` | Capture frames in a background producer so `/api/stream` hands over the newest frame instead of waiting for a grab. `false` captures on demand (slower but simpler). Optional: true if missing. |
 | `stream_requests_per_minute` | `3600` | Mirror frames per IP per minute (`/api/stream`). Optional: 3600 if missing. |
 | `public_url` | empty | URL encoded in the QR code and the card link when you use a tunnel, e.g. `https://my-pc.tailnet.ts.net/?t=TOKEN`. Empty = `http://LAN_IP:PORT/?t=TOKEN`. |
+| `away_mode` | `false` | Serve clients from outside the local network. While `false`, non-LAN clients get `403` before the token check (`GET /api/health` stays open); on the LAN nothing changes. Toggle it from the window or set it here. The `MANDO_AWAY_MODE` env var overrides it. |
+| `away_url` | empty | Away link shown in the window and its QR code when the tunnel is not Tailscale (for example `https://xyz.trycloudflare.com/?t=TOKEN`). Empty = `http://<tailnet-ip>:PORT/?t=TOKEN` when Tailscale is installed, otherwise there is no away link. The `MANDO_AWAY_URL` env var overrides it. |
 | `machine_name` | empty | Computer name shown in the phone UI and the desktop window. Empty = the Windows computer name. |
 | `auto_keyboard` | `true` | After a left click on a text field, report the field text (and its hint, separately) so the phone keyboard opens with the real content. `false` disables it completely: the keyboard opens empty and only what you type is sent. Optional: `true` if missing. |
 | `tray_icon` | `true` | Show an icon in the Windows system tray (notification area) with **Open Phonemote**, **Open in browser** and **Quit**. `false`, or the `--no-tray` flag, removes it; the window still works. Optional: `true` if missing. |
@@ -741,13 +779,13 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.26"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.26`). Cached for 2 s on the server; add `?fresh=1` to force a fresh snapshot (a successful action also invalidates it). The web UI polls it every 5 s while the page is visible and pauses while it is hidden. |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.27"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.27`). Cached for 2 s on the server; add `?fresh=1` to force a fresh snapshot (a successful action also invalidates it). `away` carries the away-mode state: `enabled`, the away link `url` (empty when no tailnet is detected and `away_url` is unset), `source` (`"config"`, `"tailscale"` or `"none"`) and the Tailscale details in `tailscale` when the CLI answered. The web UI polls it every 5 s while the page is visible and pauses while it is hidden. |
 | `GET /api/stream` | One Mirror frame, the fallback when WebSockets cannot be used. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`), `X-Capture-Time` (ms) and `ETag` headers. A background producer (up to `stream_fps`, default 30) supplies the newest frame; sending the `ETag` back in `If-None-Match` answers `304` with no body while the screen has not changed. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/mirror/ws` | WebSocket upgrade request (token in `?t=` or `X-Token`). Same `monitor`, `width`, `quality` and `format` parameters as `/api/stream`. Pushes binary JPEG/PNG frames as soon as the screen changes, at up to `stream_fps` (default 30; about 25 fps measured at 1280x720 q70); nothing is sent while the screen is still. Answers ping frames and closes cleanly; the per-connection frame budget uses `stream_requests_per_minute`. 401 without a valid token, 400 without the WebSocket upgrade headers. This is what the web UI uses; `/api/stream` remains the fallback. |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.26","latest":"1.26.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.27","latest":"1.27.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
 | `GET /api/focus` | Requires a token. Returns `{"ok":true,"keyboard":{...}}` for the control that currently has the PC keyboard focus: `editable`, `password`, `control`, `text` (up to 4000 characters, `\r\n` line endings), `caret` (insertion offset from the start), `truncated`, `placeholder` (the hint text of an empty field, never mixed with `text`) and `can_set_value` (true when `set_edit` can write the whole value at once). Used by the phone keyboard to reopen with the text that is already on the PC; an empty field hint is shown in grey instead of pre-filling the field. `editable` is false when the focus is not a text field, when UI Automation is unavailable or when `auto_keyboard` is off; password fields report `password: true`, an empty `text` and no placeholder. |
 | `POST /api/gui/show` | Brings the running window back to the screen; this is how the app re-opens itself when you launch it again. No token, but only accepted from this machine (403 from the network) and 409 when the instance runs in console mode and has no window. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. Left clicks (`click`, `click_at`, `double_click` with the left button) also carry a `keyboard` object like the one from `GET /api/focus`, so the phone can open its keyboard with the text already in the field that was just clicked; right and middle clicks never include it. |
@@ -856,7 +894,7 @@ phonemote/
   build_windows.ps1    builds phonemote.exe and the installer locally
   installer.iss        Inno Setup script for the installer
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.26
+  CONTRACT.md          API contract v1.27
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md
@@ -870,7 +908,7 @@ phonemote/
 | Document | Contents |
 |---|---|
 | [`CONTRACT.md`](CONTRACT.md) | Full API contract: endpoints, parameters, validation, response shapes and error codes. |
-| [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) | Reaching the PC from outside your home: Tailscale, Cloudflare Tunnel, ngrok, firewall and security. |
+| [`docs/REMOTE-ACCESS.md`](docs/REMOTE-ACCESS.md) | Reaching the PC from outside your home: away mode, Tailscale, Cloudflare Tunnel, ngrok, firewall and security. |
 | [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md) | What is and isn't possible for turning the PC on remotely, and the alternatives (smart plug, Wake-on-LAN). |
 | [`docs/UPDATING.md`](docs/UPDATING.md) | How the update check works, how to update each build, and what to do when a download fails. |
 | [`docs/SIGNING.md`](docs/SIGNING.md) | Code-signing options and how to sign builds locally or in CI. |

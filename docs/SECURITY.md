@@ -98,6 +98,29 @@ more power than Phonemote, so the design does not try to defend against it.
 * The installer runs per-user (no admin), installs under
   `%LOCALAPPDATA%\Programs\Phonemote` and keeps `config.json` across updates.
 
+### Away mode
+
+* **Default OFF.** `away_mode` (config, default `false`) is an explicit opt-in gate: while it is
+  off, every client whose address is not loopback or a private LAN address is refused with
+  `403` before the token is checked. Only `GET /api/health` stays reachable. A forwarded port or
+  a tunnel left running by mistake therefore exposes an endpoint that answers `403`.
+* **Not extra authentication.** Turning it on does not add a password or encrypt anything: it only
+  stops refusing clients from outside the LAN. The token remains the only secret, the tunnel still
+  provides the transport encryption, and `safe_mode` matters even more away from home because the
+  token grants full PC control.
+* **Prefer a tunnel, not a forwarded port.** Tailscale (WireGuard) or `cloudflared`/`tailscale
+  serve` (TLS) keep the token out of clear text on the way. A raw port on the router is HTTP: anyone
+  on the path can read the token.
+* **The away link is shown and printed as a QR code** in the window: it contains the token, so it is
+  a shoulder-surfing target. Do not leave the window open in public, screenshot the away link or send
+  it through chat; rotate the token (`--rotate-token`) if it may have leaked.
+* **`away_url` / `MANDO_AWAY_URL`.** Set the link explicitly when your tunnel is not Tailscale
+  (Cloudflare quick tunnel, ngrok, your own domain). The env var overrides the config for one run, so
+  a temporary URL does not have to be written to disk.
+* **Blast radius.** Away mode only decides *who is served*; once served, the app is the same remote
+  control of the whole machine. Turn it off when you are back, keep the app updated (the feed/ntfy
+  check keeps it current) and review the token hygiene above.
+
 ## Hardening checklist
 
 1. Treat the phone link as a password: don't screenshot it, don't share it.
@@ -107,7 +130,8 @@ more power than Phonemote, so the design does not try to defend against it.
 4. Turn on `safe_mode` (`"safe_mode": true`) if you never need shutdown or sleep
    from the phone.
 5. Away from home, reach the PC through a TLS tunnel (Tailscale, Cloudflare
-   Tunnel), never by opening a port on the router.
+   Tunnel), never by opening a port on the router — and turn **away mode** on
+   only while you need it.
 6. Use a separate Wi-Fi network / guest network where possible.
 7. Restrict where `open_url` may go with `allowed_domains`.
 8. Quit Phonemote from the tray when you don't need it.
