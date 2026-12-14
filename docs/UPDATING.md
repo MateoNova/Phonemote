@@ -108,6 +108,13 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.26**: security hardening: every response now carries a strict CSP (no inline script or
+  style), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy` and `Cross-Origin-Resource-Policy: same-origin`; the Mirror WebSocket refuses
+  a cross-origin `Origin` with `403`; after 10 wrong tokens from one address within a minute the
+  server answers `429` until the window passes; and `phonemote.exe --rotate-token` writes a fresh
+  token to `config.json` (restart to apply; the new link shows in a message box). The threat model
+  ships as [`SECURITY.md`](../SECURITY.md) and [`docs/SECURITY.md`](SECURITY.md). No API changes.
 - **1.25**: **Win+Tab** from the phone: a chip next to Alt+Tab on the Remote tab and a second floating
   button in the bottom-left corner of the Mirror (also in fullscreen) open the Windows Task View, with
   all open windows and virtual desktops. Alt+Tab keeps switching straight to the previous window. The
