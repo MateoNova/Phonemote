@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.18
+# Phonemote HTTP API — v1.19
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -78,9 +78,17 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 - `GET /` → `static/index.html`. `GET /<path>` → `static/<path>` only when the
   extension is in {.html, .js, .css, .svg, .png, .ico, .webmanifest, .json} and the
   resolved path stays inside `static/`.
+- Text assets (HTML, JS, CSS, SVG, JSON) are gzipped when the browser sends
+  `Accept-Encoding: gzip`; the UI is ~200 KB of text, so this cuts it to ~70 KB.
+  Responses carry an `ETag` (hash of the content plus the version) and
+  `Cache-Control: public, max-age=300`; repeating the request with
+  `If-None-Match: <ETag>` answers `304` with no body when nothing changed.
 
 ## GET /api/status → 200 JSON
 
+The response is cached for 2 s: enumerating the desktop windows costs ~8 ms, and
+the phone polls every 5 s, so the cache is invisible to users. Add `?fresh=1` to
+force a recomputation right after an action.
 ```json
 {
   "ok": true, "version": "1.18",
@@ -258,7 +266,28 @@ piles up.
   The UI shows painted frames per second ("Idle" when nothing changes).
 - This request bypasses the general rate limit; it uses
   `stream_requests_per_minute` (3600 by default).
+- Since 1.19 the client may use `GET /api/mirror/ws` instead (see below): one
+  WebSocket, no per-frame request headers and no 304 round trip. `/api/stream`
+  remains as the fallback when WebSockets cannot be used.
 
+## GET /api/mirror/ws?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] → WebSocket
+
+A continuous Mirror stream over one WebSocket (RFC 6455, server side implemented
+with the standard library).
+
+- The client sends a normal WebSocket upgrade with `?t=TOKEN` (or `X-Token`);
+  the server answers `101 Switching Protocols` with the `Sec-WebSocket-Accept`
+  key. Invalid or missing token → 401 before the upgrade; a request without the
+  `Upgrade: websocket` header → 400.
+- `monitor`, `width`, `quality` and `format` mean the same as in `/api/stream`.
+- Each message is one binary frame: the JPEG (or PNG) bytes of the screen. Only
+  frames whose content changed are sent (same hash as the `ETag`), so a still
+  desktop costs no bandwidth; the client keeps painting the last frame.
+- The server pushes at up to `stream_fps` frames per second (default 30) as soon
+  as the background producer has a newer frame. The connection ends on close,
+  ping/pong is answered, and broken connections are cleaned up automatically;
+  the producers stop by themselves 5 s after the last client goes away.
+- The per-connection frame budget uses `stream_requests_per_minute`.
 ## GET /api/screenshot?t=TOKEN[&monitor=N][&width=PX] → image/png
 
 - Without `monitor` or with `monitor=all`: the full virtual desktop (all monitors

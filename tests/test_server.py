@@ -4,9 +4,12 @@ Run:  py -3.12 -m unittest discover -s tests -v
 """
 from __future__ import annotations
 
+import base64
+import gzip
 import http.client
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -1294,3 +1297,129 @@ class TestFocusApi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStaticCache(unittest.TestCase):
+    """v1.19: gzip + Cache-Control + ETag/304 for the UI files."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.running = RunningServer()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.running.stop()
+
+    def test_gzip_and_cache_headers(self):
+        status, body, mime = self.running.request(
+            "GET", "/app.js", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(status, 200)
+        self.assertEqual(mime, "text/javascript; charset=utf-8")
+        self.assertEqual(self.running.last_headers.get("content-encoding"), "gzip")
+        self.assertTrue(body.startswith(b"\x1f\x8b"))
+        self.assertIn("max-age=300", self.running.last_headers.get("cache-control", ""))
+        self.assertIn("Accept-Encoding", self.running.last_headers.get("vary", ""))
+        etag = self.running.last_headers.get("etag")
+        self.assertTrue(etag)
+
+        # Same ETag -> 304, no body at all.
+        status, body, _ = self.running.request(
+            "GET", "/app.js", headers={"Accept-Encoding": "gzip",
+                                       "If-None-Match": etag})
+        self.assertEqual(status, 304)
+        self.assertEqual(body, b"")
+
+        # Without gzip the file is served plain.
+        status, body, _ = self.running.request("GET", "/app.js")
+        self.assertEqual(status, 200)
+        self.assertNotIn("content-encoding", self.running.last_headers)
+        self.assertIn(b"Phonemote", body)
+
+
+class TestStatusCache(unittest.TestCase):
+    """v1.19: /api/status is recomputed at most every 2 s."""
+
+    def test_cached_and_forced(self):
+        running = RunningServer()
+        try:
+            with mock.patch.object(server, "full_status",
+                                   wraps=server.full_status) as patched:
+                status, _ = running.get_json("/api/status")
+                self.assertEqual(status, 200)
+                self.assertEqual(patched.call_count, 1)
+                running.get_json("/api/status")
+                self.assertEqual(patched.call_count, 1)
+                running.get_json("/api/status?fresh=1")
+                self.assertEqual(patched.call_count, 2)
+                # Any action invalidates the cache.
+                running.action("move_mouse", dx=1, dy=0)
+                running.get_json("/api/status")
+                self.assertEqual(patched.call_count, 3)
+        finally:
+            running.stop()
+
+
+class TestMirrorWebSocket(unittest.TestCase):
+    """v1.19: one WebSocket, binary frames instead of one HTTP GET per frame."""
+
+    def _open(self, running, key: str, path: str = "/api/mirror/ws?monitor=1"):
+        sock = socket.create_connection(("127.0.0.1", running.port), timeout=5)
+        sock.sendall((
+            "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+            "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            % (path, key)).encode("ascii"))
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        head, rest = data.split(b"\r\n\r\n", 1)
+        return sock, head, rest
+
+    def test_frame_is_pushed(self):
+        fake = b"\xff\xd8\x00fake-jpeg\xff\xd9"
+        with mock.patch.object(server, "stream_frame",
+                               return_value=(fake, "image/jpeg", 640, 360, 4)):
+            running = RunningServer()
+            try:
+                key = base64.b64encode(b"0123456789abcdef").decode("ascii")
+                sock, head, rest = self._open(running, key, "/api/mirror/ws?t=%s&monitor=1" % TOKEN)
+                try:
+                    self.assertIn(b"101", head.split(b"\r\n")[0])
+                    self.assertIn(server.ws_accept_key(key).encode("ascii"), head)
+                    while len(rest) < 2:
+                        rest += sock.recv(4096)
+                    self.assertEqual(rest[0] & 0x0F, 2)  # binary
+                    length = rest[1] & 0x7F
+                    while len(rest) < 2 + length:
+                        rest += sock.recv(4096)
+                    self.assertEqual(rest[2:2 + length], fake)
+                finally:
+                    sock.sendall(b"\x88\x80\x00\x00\x00\x00")
+                    sock.close()
+            finally:
+                running.stop()
+
+    def test_requires_token_and_upgrade(self):
+        running = RunningServer()
+        try:
+            status, content, _ = running.request(
+                "GET", "/api/mirror/ws?t=wrong", token=None,
+                headers={"Upgrade": "websocket",
+                         "Sec-WebSocket-Key": "MDEyMzQ1Njc4OWFiY2RlZg=="})
+            self.assertEqual(status, 401)
+            sock = socket.create_connection(("127.0.0.1", running.port), timeout=5)
+            sock.sendall(("GET /api/mirror/ws?t=%s HTTP/1.1\r\nHost: x\r\n\r\n"
+                          % TOKEN).encode())
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            sock.close()
+            self.assertIn(b" 400 ", data.split(b"\r\n")[0])
+        finally:
+            running.stop()

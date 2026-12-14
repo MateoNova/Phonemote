@@ -12,6 +12,7 @@ import argparse
 import base64
 import collections
 import ctypes
+import gzip
 import hashlib
 import hmac
 import io
@@ -42,7 +43,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.18"
+VERSION = "1.19"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -60,6 +61,7 @@ CONFIG_PATH = Path(os.environ.get("MANDO_CONFIG") or (ROOT / "config.json"))
 NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
 STATIC_EXTENSIONS = {".html", ".js", ".css", ".svg", ".png", ".ico", ".webmanifest", ".json"}
+STATIC_COMPRESSIBLE = {".html", ".js", ".css", ".svg", ".json", ".webmanifest"}
 
 MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -1075,6 +1077,30 @@ class FrameProducers:
             producer.stop()
 
 
+# -- WebSocket framing (server side) ----------------------------------------
+_WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def ws_accept_key(client_key: str) -> str:
+    digest = hashlib.sha1((client_key + _WS_GUID).encode("ascii")).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def ws_frame(payload: bytes, opcode: int = 0x2) -> bytes:
+    """A single unmasked server-to-client frame (binary by default)."""
+    header = bytearray([0x80 | opcode])
+    size = len(payload)
+    if size < 126:
+        header.append(size)
+    elif size < 65536:
+        header.append(126)
+        header += size.to_bytes(2, "big")
+    else:
+        header.append(127)
+        header += size.to_bytes(8, "big")
+    return bytes(header) + payload
+
+
 _CAPTURE_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -1452,6 +1478,9 @@ class PhonemoteServer(ThreadingHTTPServer):
         self._limits_lock = threading.Lock()
         self._screenshot_cache: dict[object, dict] = {}
         self._screenshot_lock = threading.Lock()
+        self._status_cache: dict | None = None
+        self._status_time = 0.0
+        self._status_lock = threading.Lock()
         self.producers = FrameProducers()
         self.focus_enabled = bool(cfg.get("auto_keyboard", True))
         self.focus = (focus.FocusHelper(BUNDLE_DIR / "focus_helper.ps1")
@@ -1537,6 +1566,32 @@ class PhonemoteServer(ThreadingHTTPServer):
             self._screenshot_cache[key] = {"t": time.time(), "png": png}
             return png
 
+    # -- /api/status cached for 2 s -----------------------------------------
+    STATUS_TTL = 2.0
+
+    def status_snapshot(self, force: bool = False) -> dict:
+        """The full status, recomputed at most once every two seconds.
+
+        Enumerating the windows costs ~8 ms and the phone polls every 5 s, so
+        a short cache is invisible while keeping the desktop queries off the
+        critical path. `/api/status?fresh=1` bypasses it.
+        """
+        with self._status_lock:
+            if (not force and self._status_cache is not None
+                    and time.monotonic() - self._status_time < self.STATUS_TTL):
+                return self._status_cache
+        self.power.clear_if_expired()
+        value = full_status(self.cfg, self.power, self.updates)
+        with self._status_lock:
+            self._status_cache = value
+            self._status_time = time.monotonic()
+        return value
+
+    def invalidate_status(self) -> None:
+        """Mark the cached status stale after anything that changes the PC."""
+        with self._status_lock:
+            self._status_cache = None
+
 
 class PhonemoteHandler(BaseHTTPRequestHandler):
     server_version = "Phonemote/" + VERSION
@@ -1547,11 +1602,11 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         pass
 
     def _respond(self, status: int, body: bytes, mime: str,
-                 extras: dict | None = None) -> None:
+                 extras: dict | None = None, cache: str = "no-store") -> None:
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         for key, value in (extras or {}).items():
@@ -1630,9 +1685,9 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
             if path == "/api/health":
                 self._json(200, {"ok": True, "version": VERSION})
             elif path == "/api/status":
-                self.server.power.clear_if_expired()
-                self._json(200, full_status(self.server.cfg, self.server.power,
-                                             self.server.updates))
+                force = (self._query().get("fresh") or "").strip().lower()
+                self._json(200, self.server.status_snapshot(
+                    force=force in ("1", "true", "yes")))
             elif path == "/api/update":
                 force = (self._query().get("force") or "").strip().lower()
                 self._json(200, {"ok": True,
@@ -1647,6 +1702,9 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 png = self.server.screenshot(monitor, width)
                 self._respond(200, png, "image/png",
                               {"X-Monitors": str(len(monitor_regions()))})
+            elif path == "/api/mirror/ws":
+                self._handle_mirror_ws()
+                return
             elif path == "/api/stream":
                 if not self.server.allow_request(self._client_ip(), stream=True):
                     self._error(429, "too many frames, wait a moment")
@@ -1716,6 +1774,104 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
             AUDIT.record(self._client_ip(), "GET " + path, False, repr(exc))
             self._error(500, "internal server error")
 
+    # -- WebSocket mirror ---------------------------------------------------
+    def _handle_mirror_ws(self) -> None:
+        """Stream the newest frame over one WebSocket instead of one HTTP GET.
+
+        The HTTP endpoint costs a connection round trip and headers per frame;
+        a WebSocket removes that overhead and lets the server push a frame as
+        soon as the producer has a new one (30 fps ceiling from stream_fps).
+        Only changed frames are sent. `/api/stream` stays as the fallback.
+        """
+        if "websocket" not in (self.headers.get("Upgrade") or "").lower():
+            self._error(400, "expected a WebSocket upgrade")
+            return
+        client_key = (self.headers.get("Sec-WebSocket-Key") or "").strip()
+        if not client_key:
+            self._error(400, "missing Sec-WebSocket-Key")
+            return
+        if not self.server.allow_request(self._client_ip(), stream=True):
+            self._error(429, "too many frames, wait a moment")
+            return
+        try:
+            raw = (self._query().get("monitor") or "").strip().lower()
+            if raw in ("", "all", "0"):
+                monitor = 1 if monitor_regions() else None
+            else:
+                monitor = self._requested_monitor()
+        except ActionError as exc:
+            self._error(exc.code, exc.message)
+            return
+        width = _int_clamped(self._query().get("width"), 320, 1920,
+                             int(self.server.cfg.get("stream_width", 1280)))
+        quality = _int_clamped(self._query().get("quality"), 30, 95,
+                               int(self.server.cfg.get("stream_quality", 70)))
+        fmt = (self._query().get("format") or "auto").strip().lower()
+        if fmt not in ("auto", "jpeg", "png"):
+            self._error(400, "invalid format (auto, jpeg or png)")
+            return
+
+        self.send_response(101, "Switching Protocols")
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", ws_accept_key(client_key))
+        self.end_headers()
+        self.close_connection = True
+
+        producer = self.server.producers.frame(self.server, monitor, width,
+                                               quality, fmt)
+        closed = threading.Event()
+        write_lock = threading.Lock()
+
+        def read_controls() -> None:
+            """Consume client frames (close/ping) so the socket never blocks."""
+            try:
+                while not closed.is_set():
+                    header = self.rfile.read(2)
+                    if len(header) < 2:
+                        break
+                    opcode = header[0] & 0x0F
+                    masked = bool(header[1] & 0x80)
+                    length = header[1] & 0x7F
+                    if length == 126:
+                        length = int.from_bytes(self.rfile.read(2), "big")
+                    elif length == 127:
+                        length = int.from_bytes(self.rfile.read(8), "big")
+                    mask = self.rfile.read(4) if masked else b"\x00" * 4
+                    payload = bytearray(self.rfile.read(length)) if length else bytearray()
+                    for index in range(len(payload)):
+                        payload[index] ^= mask[index % 4]
+                    if opcode == 0x8:  # close
+                        break
+                    if opcode == 0x9:  # ping
+                        with write_lock:
+                            self.wfile.write(ws_frame(bytes(payload), 0xA))
+                            self.wfile.flush()
+            except (OSError, ValueError):
+                pass
+            finally:
+                closed.set()
+
+        threading.Thread(target=read_controls, daemon=True).start()
+        last_etag = ""
+        try:
+            while not closed.is_set():
+                try:
+                    body, _mime, _w, _h, _ms, etag = producer.wait_frame(3.0)
+                except OSError:
+                    break
+                if etag == last_etag:
+                    time.sleep(0.005)
+                    continue
+                last_etag = etag
+                with write_lock:
+                    self.wfile.write(ws_frame(body))
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            closed.set()
+
     # -- desktop window -----------------------------------------------------
     def _handle_gui_show(self) -> None:
         """Raise the desktop window of a running instance (localhost only).
@@ -1766,6 +1922,7 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 raise ActionError(f"unknown action: {action or '(empty)'}")
             result = execute_action(action, data, self.server.cfg,
                                     self.server.power, self.server.screenshot)
+            self.server.invalidate_status()
             AUDIT.record(ip, action, True, result.get("message", ""))
             if (self.server.focus_enabled
                     and wants_keyboard(action, data)):
@@ -1807,11 +1964,32 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         except OSError:
             self._error(404, "not found")
             return
-        self._respond(
-            200, content,
-            MIME_TYPES.get(target.suffix.lower(), "application/octet-stream"),
-            {"Service-Worker-Allowed": "/"},
-        )
+        mime = MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+        etag = hashlib.blake2b(content + VERSION.encode("utf-8"),
+                               digest_size=8).hexdigest()
+        extras = {
+            "Service-Worker-Allowed": "/",
+            "ETag": '"%s"' % etag,
+            "Vary": "Accept-Encoding",
+        }
+        if self._if_none_match(etag):
+            self.send_response(304)
+            for key, value in extras.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            return
+        # The phone has to download the UI after every update; gzip makes the
+        # ~200 KB of HTML/CSS/JS a third of that, and the 5 min cache keeps the
+        # files from being re-fetched on every visit.
+        if ("gzip" in (self.headers.get("Accept-Encoding") or "")
+                and len(content) > 1024
+                and target.suffix.lower() in STATIC_COMPRESSIBLE):
+            content = gzip.compress(content, 6)
+            extras["Content-Encoding"] = "gzip"
+        self._respond(200, content, mime, extras,
+                      cache="public, max-age=300")
 
     def do_HEAD(self) -> None:
         self.do_GET()
