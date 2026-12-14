@@ -1571,3 +1571,152 @@ class TestTray(unittest.TestCase):
             tray_icon.set_tooltip("Phonemote - waiting for a phone")
         finally:
             tray_icon.stop()
+
+
+class TestSecurityHeaders(unittest.TestCase):
+    """v1.26: every HTTP response carries the hardening headers."""
+
+    def setUp(self):
+        self.running = RunningServer()
+
+    def tearDown(self):
+        self.running.stop()
+
+    def test_api_and_static_responses_have_headers(self):
+        status, _content, _mime = self.running.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        headers = self.running.last_headers
+        self.assertEqual(headers["x-content-type-options"], "nosniff")
+        self.assertEqual(headers["x-frame-options"], "DENY")
+        self.assertEqual(headers["referrer-policy"], "no-referrer")
+        self.assertIn("camera=()", headers["permissions-policy"])
+        self.assertEqual(headers["cross-origin-resource-policy"], "same-origin")
+        csp = headers["content-security-policy"]
+        self.assertIn("default-src 'self'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertNotIn("'unsafe-inline'", csp)
+
+        self.running.request("GET", "/", token=None)
+        self.assertEqual(self.running.last_headers["x-frame-options"], "DENY")
+
+    def test_not_modified_answers_keep_headers(self):
+        self.running.request("GET", "/", token=None)
+        etag = self.running.last_headers.get("etag")
+        self.assertTrue(etag)
+        status, content, _mime = self.running.request(
+            "GET", "/", token=None, headers={"If-None-Match": etag})
+        self.assertEqual(status, 304)
+        self.assertEqual(content, b"")
+        self.assertEqual(self.running.last_headers["x-frame-options"], "DENY")
+        self.assertIn("frame-ancestors 'none'",
+                      self.running.last_headers["content-security-policy"])
+
+
+class TestWebSocketOrigin(unittest.TestCase):
+    """v1.26: a page from another site cannot hold a mirror WebSocket open."""
+
+    def setUp(self):
+        self.running = RunningServer()
+        self.stream = mock.patch.object(
+            server, "stream_frame",
+            return_value=(b"\xff\xd8fake\xff\xd9", "image/jpeg", 640, 360, 4))
+        self.stream.start()
+
+    def tearDown(self):
+        self.stream.stop()
+        self.running.stop()
+
+    def _handshake(self, host: str, origin: str | None) -> bytes:
+        sock = socket.create_connection(("127.0.0.1", self.running.port), timeout=5)
+        lines = [
+            f"GET /api/mirror/ws?t={TOKEN} HTTP/1.1",
+            f"Host: {host}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            "Sec-WebSocket-Key: MDEyMzQ1Njc4OWFiY2RlZg==",
+            "Sec-WebSocket-Version: 13",
+        ]
+        if origin is not None:
+            lines.append("Origin: " + origin)
+        sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii"))
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        sock.close()
+        return data.split(b"\r\n", 1)[0]
+
+    def test_cross_origin_is_refused(self):
+        host = "127.0.0.1:%d" % self.running.port
+        self.assertIn(b" 403 ", self._handshake(host, "http://attacker.example"))
+        self.assertIn(b" 403 ", self._handshake(host, "file:///tmp/page.html"))
+
+    def test_same_origin_is_accepted(self):
+        host = "127.0.0.1:%d" % self.running.port
+        self.assertIn(b" 101 ", self._handshake(host, "http://" + host))
+
+    def test_server_clients_without_origin_are_accepted(self):
+        host = "127.0.0.1:%d" % self.running.port
+        self.assertIn(b" 101 ", self._handshake(host, None))
+
+
+class TestBadTokenThrottle(unittest.TestCase):
+    """v1.26: ten wrong tokens per minute and the address is throttled."""
+
+    def test_ten_wrong_tokens_then_429(self):
+        self.assertEqual(server.AUTH_FAILURES_PER_MINUTE, 10)
+        running = RunningServer()
+        try:
+            for _ in range(server.AUTH_FAILURES_PER_MINUTE):
+                status, _content, _mime = running.request(
+                    "GET", "/api/status", token="wrong")
+                self.assertEqual(status, 401)
+            status, content, _mime = running.request(
+                "GET", "/api/status", token="wrong")
+            self.assertEqual(status, 429)
+            self.assertIn(b"too many wrong tokens", content)
+            # A correct token still works and clears the counter.
+            status, _data = running.get_json("/api/status")
+            self.assertEqual(status, 200)
+            status, _content, _mime = running.request(
+                "GET", "/api/status", token="wrong")
+            self.assertEqual(status, 401)
+        finally:
+            running.stop()
+
+
+class TestRotateToken(unittest.TestCase):
+    """v1.26: --rotate-token invalidates the old link."""
+
+    def test_rotate_replaces_token_and_keeps_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"token": "old-token", "port": 9999,
+                                        "apps": [], "safe_mode": True}),
+                            encoding="utf-8")
+            token = server.rotate_token(path)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotEqual(token, "old-token")
+            self.assertEqual(saved["token"], token)
+            self.assertGreaterEqual(len(token), 32)  # token_urlsafe(24)
+            self.assertEqual(saved["port"], 9999)
+            self.assertIs(saved["safe_mode"], True)
+
+    def test_rotate_creates_a_missing_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested" / "config.json"
+            token = server.rotate_token(path)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["token"], token)
+
+    def test_main_rotate_token_flag_writes_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"token": "old-token", "port": 8765}),
+                            encoding="utf-8")
+            with mock.patch("sys.stdout", new_callable=__import__("io").StringIO):
+                self.assertEqual(server.main(["--rotate-token", "--config", str(path)]), 0)
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertNotEqual(saved["token"], "old-token")

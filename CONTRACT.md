@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.25
+# Phonemote HTTP API — v1.26
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -69,7 +69,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.25"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.26"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -78,6 +78,30 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   `double_click`, `mouse_down`, `mouse_up`, `move_mouse_at`, `click_at`, `mouse_down_at`, `mouse_up_at`) because
   the touchpad sends a lot of them. `/api/stream` has its own limit,
   `stream_requests_per_minute` (default 3600 = 60/s). Over the limit → 429.
+
+## Security
+
+The app is a remote control for the whole PC, so treat the token like a password.
+
+- Every API path except `GET /api/health` needs `X-Token` or `?t=`; a wrong or
+  missing token gets `401 {"ok": false, "error": "invalid token", "code": 401}`.
+  After 10 wrong tokens from one address within a minute the server answers
+  `429 {"ok": false, "error": "too many wrong tokens, wait a minute", "code": 429}`
+  until the minute passes. Valid requests clear the counter.
+- Every HTTP response (including `304`) carries security headers: strict
+  `Content-Security-Policy` (no inline script or style), `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`,
+  `Permissions-Policy: camera=(), microphone=(), geolocation=()` and
+  `Cross-Origin-Resource-Policy: same-origin`.
+- `GET /api/mirror/ws` refuses a browser `Origin` whose host does not match the
+  `Host` header with `403 {"ok": false, "error": "cross-origin websocket refused"}`.
+  Server-to-server clients such as `ws_bench.py` may omit `Origin`.
+- Plain HTTP on the LAN (or through a tunnel) is not encrypted: prefer a
+  trusted tunnel (`tailscale serve`, `cloudflared`) for access outside the
+  home network, and keep `safe_mode: true` unless you really need power
+  actions. See `docs/SECURITY.md` for the full threat model.
+- `phonemote.exe --rotate-token` (or `py server.py --rotate-token`) writes a
+  new token into `config.json` and exits; restart the app to apply it.
 
 ## Static files
 
@@ -97,7 +121,7 @@ the phone polls every 5 s, so the cache is invisible to users. Add `?fresh=1` to
 force a recomputation right after an action.
 ```json
 {
-  "ok": true, "version": "1.25",
+  "ok": true, "version": "1.26",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -132,8 +156,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.25", "latest": "1.25.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.25.0",
+  "ok": true, "enabled": true, "current": "1.26", "latest": "1.26.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.26.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }

@@ -43,7 +43,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.25"
+VERSION = "1.26"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -77,6 +77,28 @@ MIME_TYPES = {
     ".txt": "text/plain; charset=utf-8",
     ".woff2": "font/woff2",
 }
+
+#: Sent on every HTTP response (see docs/SECURITY.md). The UI uses only
+#: same-origin files, blob: images for previews and same-origin WebSockets, so
+#: the strict policy needs no inline scripts or styles.
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data: blob:; media-src 'self'; font-src 'self'; "
+        "connect-src 'self' ws: wss:; worker-src 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; "
+        "object-src 'none'"
+    ),
+}
+
+#: How many wrong tokens one address may send per minute before the server
+#: answers 429 (the token is 192-bit, so this only stops log spam and scans).
+AUTH_FAILURES_PER_MINUTE = 10
 
 MEDIA_KEYS = {
     "play_pause": 0xB3,
@@ -373,6 +395,36 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     cfg.setdefault("notify_topic", updates.DEFAULT_NOTIFY_TOPIC)
     cfg["safe_mode"] = bool(cfg.get("safe_mode", False))
     return cfg
+
+
+def rotate_token(path: Path = CONFIG_PATH) -> str:
+    """Write a fresh random token into config.json and return it.
+
+    Used by ``phonemote.exe --rotate-token``: the old link stops working as
+    soon as the server is restarted with the new config.
+    """
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+    except (OSError, json.JSONDecodeError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    token = secrets.token_urlsafe(24)
+    raw["token"] = token
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(raw, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    return token
+
+
+def _notify_user(text: str) -> None:
+    """Tell the user something even when the app was built without a console."""
+    if FROZEN and IS_WINDOWS:
+        try:
+            ctypes.windll.user32.MessageBoxW(None, text, "Phonemote", 0x40)
+            return
+        except (AttributeError, OSError):
+            pass
+    print(text)
 
 
 # ---------------------------------------------------------------------------
@@ -1570,6 +1622,7 @@ class PhonemoteServer(ThreadingHTTPServer):
         )
         self._limits: dict[tuple[str, str], collections.deque] = {}
         self._limits_lock = threading.Lock()
+        self._auth_failures: dict[str, collections.deque] = {}
         self._screenshot_cache: dict[object, dict] = {}
         self._screenshot_lock = threading.Lock()
         self._status_cache: dict | None = None
@@ -1650,6 +1703,23 @@ class PhonemoteServer(ThreadingHTTPServer):
             queue.append(now)
             return True
 
+    # -- wrong-token throttling ---------------------------------------------
+    def note_bad_token(self, ip: str) -> bool:
+        """Record one wrong token; return False once the address is throttled."""
+        now = time.time()
+        with self._limits_lock:
+            queue = self._auth_failures.setdefault(ip, collections.deque())
+            while queue and now - queue[0] > 60:
+                queue.popleft()
+            if len(queue) >= AUTH_FAILURES_PER_MINUTE:
+                return False
+            queue.append(now)
+            return True
+
+    def clear_bad_tokens(self, ip: str) -> None:
+        with self._limits_lock:
+            self._auth_failures.pop(ip, None)
+
     # -- screenshot cached for 1 s (per monitor and size) -------------------
     def screenshot(self, monitor: int | None = None, width: int = 1600) -> bytes:
         key: object = (monitor if monitor is not None else "all", width)
@@ -1702,8 +1772,8 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", cache)
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        for key, value in SECURITY_HEADERS.items():
+            self.send_header(key, value)
         for key, value in (extras or {}).items():
             self.send_header(key, value)
         self.end_headers()
@@ -1750,7 +1820,11 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         if not path.startswith("/api/"):
             return True
         if self._token_valid():
+            self.server.clear_bad_tokens(self._client_ip())
             return True
+        if not self.server.note_bad_token(self._client_ip()):
+            self._error(429, "too many wrong tokens, wait a minute")
+            return False
         self._error(401, "invalid token")
         return False
 
@@ -1885,6 +1959,17 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         if not client_key:
             self._error(400, "missing Sec-WebSocket-Key")
             return
+        # Browsers always send Origin on WebSockets, so a page from another site
+        # cannot keep a mirror open even if it somehow learned the token.
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            parsed = urllib.parse.urlsplit(origin)
+            host = (self.headers.get("Host") or "").strip().lower()
+            if (parsed.scheme not in ("http", "https")
+                    or not parsed.netloc
+                    or parsed.netloc.lower() != host):
+                self._error(403, "cross-origin websocket refused")
+                return
         if not self.server.allow_request(self._client_ip(), stream=True):
             self._error(429, "too many frames, wait a moment")
             return
@@ -2072,6 +2157,8 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
             self.send_response(304)
             for key, value in extras.items():
                 self.send_header(key, value)
+            for key, value in SECURITY_HEADERS.items():
+                self.send_header(key, value)
             self.send_header("Content-Length", "0")
             self.send_header("Cache-Control", "public, max-age=300")
             self.end_headers()
@@ -2178,10 +2265,24 @@ def main(argv: list[str] | None = None) -> int:
                         help="do not put the icon in the notification area")
     parser.add_argument("--hide-console", action="store_true",
                         help=argparse.SUPPRESS)  # used by the Windows installer at logon
+    parser.add_argument("--rotate-token", action="store_true",
+                        help="generate a new access token in config.json and exit")
     args = parser.parse_args(argv)
 
     if args.dry_run:
         os.environ["MANDO_DRY_RUN"] = "1"
+
+    if args.rotate_token:
+        token = rotate_token(args.config)
+        cfg = load_config(args.config)
+        port = int(args.port or cfg.get("port", 8765))
+        _notify_user(
+            "A new Phonemote access token was generated.\n\n"
+            f"Open on this PC:\nhttp://127.0.0.1:{port}/?t={token}\n\n"
+            f"From the phone:\n{access_url(cfg, port)}\n\n"
+            "Restart Phonemote to use the new link."
+        )
+        return 0
 
     cfg = load_config(args.config)
     # The Windows app opens the window; the source folder keeps the console
