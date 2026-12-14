@@ -1735,6 +1735,9 @@ body.mirror-fullscreen-open {
 .url-form {
   display: flex;
   gap: 10px;
+  /* As a grid item its automatic minimum width would be its min-content size
+     (input + button), pushing the whole Apps view past a 320px viewport. */
+  min-width: 0;
 }
 
 .url-form input {
