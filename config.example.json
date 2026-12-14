@@ -47,6 +47,8 @@
   "public_url": "",
   "stream_width": 1280,
   "stream_quality": 70,
+  "stream_fps": 30,
+  "stream_producer": true,
   "stream_requests_per_minute": 3600,
   "check_updates": true,
   "update_repo": "MateoNova/Phonemote",

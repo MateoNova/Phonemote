@@ -159,6 +159,8 @@ const mirror = {
   cycles: [],                // recent cycle times (ms)
   fpsCycles: [],             // last cycles for the displayed fps average
   lastCycle: 0,
+  etag: '',                  // ETag of the last frame (304 = nothing changed)
+  paints: [],                // timestamps of frames actually painted
   currentUrl: '',            // blob URL of the painted frame
   abortController: null,
   timer: 0,
@@ -2305,6 +2307,8 @@ function startStream() {
   mirror.failures = 0;
   mirror.cycles = [];
   mirror.fpsCycles = [];
+  mirror.paints = [];
+  mirror.etag = '';
   showMirrorNotice('Connecting to the screen…');
   updateFps(0);
   requestFrame();
@@ -2352,8 +2356,13 @@ async function requestFrame() {
   try {
     const query = '/api/stream?monitor=' + mirror.monitor +
       '&width=' + mirror.width + '&quality=' + mirror.quality + '&_=' + Date.now();
+    const headers = { 'X-Token': token };
+    if (mirror.etag) {
+      // If the screen did not change, the server answers 304 and sends no image.
+      headers['If-None-Match'] = mirror.etag;
+    }
     const response = await fetch(query, {
-      headers: { 'X-Token': token },
+      headers,
       cache: 'no-store',
       signal: controller.signal
     });
@@ -2365,9 +2374,20 @@ async function requestFrame() {
       sessionExpired();
       return;
     }
+    if (response.status === 304) {
+      // The frame already on the phone is still current: no decode, no paint.
+      mirror.failures = 0;
+      hideMirrorNotice();
+      updateFps(performance.now() - start);
+      if (mirror.active) {
+        mirror.timer = setTimeout(requestFrame, 0);
+      }
+      return;
+    }
     if (!response.ok) {
       throw new Error('stream ' + response.status);
     }
+    mirror.etag = response.headers.get('ETag') || '';
     const blob = await response.blob();
     if (!mirror.active) {
       return;
@@ -2432,6 +2452,7 @@ function paintFrame(blob) {
         active.classList.add('mirror-image--hidden');
         image.classList.remove('mirror-image--hidden');
         mirror.activeImage = image;
+        notePaintedFrame();
       }
       mirror.currentUrl = url;
       // The previous URL is released once the browser no longer needs it.
@@ -2475,21 +2496,38 @@ function adjustStreamQuality() {
   }
 }
 
+/* Notes a frame that was really painted (304 answers paint nothing). */
+function notePaintedFrame() {
+  const now = performance.now();
+  mirror.paints.push(now);
+  if (mirror.paints.length > 60) {
+    mirror.paints.shift();
+  }
+}
+
+function paintedFps() {
+  const now = performance.now();
+  const recent = mirror.paints.filter((time) => now - time <= 1200);
+  return Math.round(recent.length / 1.2);
+}
+
 function updateFps(cycle) {
-  if (!cycle) {
-    el.mirrorFps.textContent = mirror.active ? 'Connecting…' : 'Paused';
+  if (!mirror.active) {
+    el.mirrorFps.textContent = 'Paused';
     el.mirrorFps.title = '';
     return;
   }
-  // Average of the last cycles: the number moves less than an isolated spike.
-  mirror.fpsCycles.push(cycle);
-  if (mirror.fpsCycles.length > 6) {
-    mirror.fpsCycles.shift();
+  if (mirror.cycles.length < 2) {
+    el.mirrorFps.textContent = 'Connecting…';
+    el.mirrorFps.title = '';
+    return;
   }
-  const average = mirror.fpsCycles.reduce((sum, value) => sum + value, 0) / mirror.fpsCycles.length;
-  const fps = Math.min(60, Math.max(1, Math.round(1000 / average)));
-  el.mirrorFps.textContent = fps + ' fps · ' + mirror.width + 'px';
-  el.mirrorFps.title = 'Average cycle: ' + Math.round(average) + ' ms';
+  const average = mirror.cycles.reduce((sum, value) => sum + value, 0) / mirror.cycles.length;
+  const fps = paintedFps();
+  el.mirrorFps.textContent = (fps ? fps + ' fps' : 'Idle') + ' · ' + mirror.width + 'px';
+  el.mirrorFps.title = (fps
+    ? 'Painted frames per second'
+    : 'The screen is not changing') + ' · average cycle ' + Math.round(average) + ' ms';
 }
 
 function showMirrorNotice(text) {

@@ -12,6 +12,7 @@ import argparse
 import base64
 import collections
 import ctypes
+import hashlib
 import hmac
 import io
 import json
@@ -41,7 +42,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.17"
+VERSION = "1.18"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -307,6 +308,8 @@ def default_config() -> dict:
         "public_url": "",
         "stream_width": 1280,
         "stream_quality": 70,
+        "stream_fps": 30,
+        "stream_producer": True,
         "stream_requests_per_minute": 3600,
         "check_updates": True,
         "update_repo": updates.DEFAULT_REPO,
@@ -352,6 +355,8 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     cfg.setdefault("requests_per_minute", 600)
     cfg.setdefault("stream_width", 1280)
     cfg.setdefault("stream_quality", 70)
+    cfg.setdefault("stream_fps", 30)
+    cfg.setdefault("stream_producer", True)
     cfg.setdefault("stream_requests_per_minute", 3600)
     cfg.setdefault("check_updates", True)
     cfg.setdefault("update_repo", updates.DEFAULT_REPO)
@@ -835,8 +840,13 @@ def _png_from_bgra(data: bytes, width: int, height: int) -> bytes:
             + _png_chunk(b"IEND", b""))
 
 
-def _capture_bgra(width_max: int = 1600, monitor: int | None = None) -> tuple[int, int, bytes]:
-    """Capture the screen (or one monitor) scaled to width_max and return raw BGRA."""
+def _capture_bgra(width_max: int = 1600, monitor: int | None = None,
+                  blit_mode: int = 4) -> tuple[int, int, bytes]:
+    """Capture the screen (or one monitor) scaled to width_max and return raw BGRA.
+
+    ``blit_mode`` is the StretchBlt mode: HALFTONE (4) smooths the downscale but
+    costs twice as much as COLORONCOLOR (3); the live stream uses the fast one.
+    """
     if not IS_WINDOWS:
         raise OSError("Windows only")
     _set_dpi_aware()
@@ -898,7 +908,7 @@ def _capture_bgra(width_max: int = 1600, monitor: int | None = None) -> tuple[in
         if not bitmap or not bits:
             raise OSError("CreateDIBSection failed")
         previous = gdi32.SelectObject(mem_dc, bitmap)
-        gdi32.SetStretchBltMode(mem_dc, 4)  # HALFTONE
+        gdi32.SetStretchBltMode(mem_dc, blit_mode)
         ok = gdi32.StretchBlt(mem_dc, 0, 0, width, height, screen_dc,
                               vx, vy, vw, vh, 0x00CC0020)  # SRCCOPY
         gdi32.SelectObject(mem_dc, previous)
@@ -932,7 +942,7 @@ def stream_frame(monitor: int | None = None, width: int = 1280, quality: int = 7
     # mirror verifiable without touching the machine.
     if not IS_WINDOWS:
         raise OSError("capture is only available on Windows")
-    real_width, real_height, data = _capture_bgra(width, monitor)
+    real_width, real_height, data = _capture_bgra(width, monitor, blit_mode=3)
 
     use_jpg = fmt == "jpeg" or (fmt == "auto" and _PIL_IMAGE is not None)
     if use_jpg:
@@ -952,6 +962,117 @@ def stream_frame(monitor: int | None = None, width: int = 1280, quality: int = 7
         mime = "image/png"
     ms = int((time.perf_counter() - start) * 1000)
     return body, mime, real_width, real_height, ms
+
+
+class FrameProducer(threading.Thread):
+    """Grabs the screen in the background so a request never waits for a grab.
+
+    Reading a 1080p desktop costs 25-40 ms on Windows, and the mirror asks for
+    one frame at a time, so that cost sat on the critical path of every frame
+    (about 12-20 fps whatever the phone can render). With a producer the screen
+    is captured continuously and each request just receives the newest frame.
+    """
+
+    def __init__(self, server: "PhonemoteServer", monitor, width: int,
+                 quality: int, fmt: str) -> None:
+        super().__init__(daemon=True, name=f"stream-{monitor}-{width}x{quality}")
+        self.server = server
+        self.monitor = monitor
+        self.width = width
+        self.quality = quality
+        self.fmt = fmt
+        try:
+            fps = int(server.cfg.get("stream_fps", 30) or 0)
+        except (TypeError, ValueError):
+            fps = 30
+        self.interval = (1.0 / fps) if fps > 0 else 0.0
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._halt = threading.Event()
+        self._frame = None  # (body, mime, width, height, ms, etag)
+        self._error = ""
+        self._used = time.monotonic()
+
+    def touch(self) -> None:
+        self._used = time.monotonic()
+
+    def stop(self) -> None:
+        self._halt.set()
+        with self._cond:
+            self._cond.notify_all()
+
+    def run(self) -> None:
+        while not self._halt.is_set():
+            # Nobody asked for frames for a while: free the CPU.
+            if time.monotonic() - self._used > FrameProducers.IDLE_SECONDS:
+                break
+            start = time.perf_counter()
+            try:
+                body, mime, width, height, ms = stream_frame(
+                    self.monitor, self.width, self.quality, self.fmt)
+                etag = hashlib.blake2b(body, digest_size=8).hexdigest()
+                with self._cond:
+                    self._frame = (body, mime, width, height, ms, etag)
+                    self._error = ""
+                    self._cond.notify_all()
+            except OSError as exc:
+                with self._cond:
+                    self._error = str(exc)
+                    self._cond.notify_all()
+                if self._halt.wait(0.5):
+                    break
+                continue
+            elapsed = time.perf_counter() - start
+            if self.interval and elapsed < self.interval:
+                if self._halt.wait(self.interval - elapsed):
+                    break
+
+    def wait_frame(self, timeout: float = 3.0) -> tuple[bytes, str, int, int, int, str]:
+        """The newest frame; the first one may take a whole capture."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while self._frame is None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self._cond.wait(left)
+            frame = self._frame
+            error = self._error
+        if frame is None:
+            raise OSError(error or "the screen could not be captured")
+        return frame
+
+
+class FrameProducers:
+    """The background producers feeding /api/stream, one per settings combo."""
+
+    IDLE_SECONDS = 5.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._items: dict[tuple, FrameProducer] = {}
+
+    def frame(self, server: "PhonemoteServer", monitor, width: int,
+              quality: int, fmt: str) -> FrameProducer:
+        key = (monitor, width, quality, fmt)
+        with self._lock:
+            for old_key, old in list(self._items.items()):
+                if not old.is_alive():
+                    del self._items[old_key]
+            producer = self._items.get(key)
+            if producer is None:
+                producer = FrameProducer(server, monitor, width, quality, fmt)
+                self._items[key] = producer
+                producer.start()
+            producer.touch()
+            return producer
+
+    def stop(self) -> None:
+        with self._lock:
+            items = list(self._items.values())
+            self._items.clear()
+        for producer in items:
+            producer.stop()
 
 
 _CAPTURE_SCRIPT = r"""
@@ -1331,6 +1452,7 @@ class PhonemoteServer(ThreadingHTTPServer):
         self._limits_lock = threading.Lock()
         self._screenshot_cache: dict[object, dict] = {}
         self._screenshot_lock = threading.Lock()
+        self.producers = FrameProducers()
         self.focus_enabled = bool(cfg.get("auto_keyboard", True))
         self.focus = (focus.FocusHelper(BUNDLE_DIR / "focus_helper.ps1")
                       if self.focus_enabled and not is_dry_run() else None)
@@ -1362,6 +1484,7 @@ class PhonemoteServer(ThreadingHTTPServer):
 
     def server_close(self) -> None:
         helper, self.focus = self.focus, None
+        self.producers.stop()
         super().server_close()
         if helper is not None:
             try:
@@ -1439,6 +1562,10 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
+
+    def _if_none_match(self, etag: str) -> bool:
+        header = (self.headers.get("If-None-Match") or "").strip()
+        return header in ('"%s"' % etag, etag, "*")
 
     def _json(self, status: int, data: dict) -> None:
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -1536,16 +1663,35 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 fmt = (self._query().get("format") or "auto").strip().lower()
                 if fmt not in ("auto", "jpeg", "png"):
                     raise ActionError("invalid format (auto, jpeg or png)")
+                producer = None
+                if bool(self.server.cfg.get("stream_producer", True)):
+                    producer = self.server.producers.frame(
+                        self.server, monitor, width, quality, fmt)
                 try:
-                    body, mime, f_width, f_height, ms = stream_frame(
-                        monitor, width, quality, fmt)
+                    if producer is not None:
+                        body, mime, f_width, f_height, ms, etag = producer.wait_frame(3.0)
+                    else:
+                        body, mime, f_width, f_height, ms = stream_frame(
+                            monitor, width, quality, fmt)
+                        etag = hashlib.blake2b(body, digest_size=8).hexdigest()
                 except OSError:
                     raise ActionError("could not capture the screen", 500)
-                self._respond(200, body, mime, {
+                headers = {
                     "X-Monitors": str(len(monitor_regions())),
                     "X-Frame": f"{f_width}x{f_height}",
                     "X-Capture-Time": str(ms),
-                })
+                    "ETag": '"%s"' % etag,
+                }
+                if self._if_none_match(etag):
+                    # The screen did not change: no image, no decoding, no paint.
+                    self.send_response(304)
+                    for key, value in headers.items():
+                        self.send_header(key, value)
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    return
+                self._respond(200, body, mime, headers)
             elif path == "/api/qr":
                 url = (self._query().get("url") or "").strip()
                 if not url:

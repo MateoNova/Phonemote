@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.17
+# Phonemote HTTP API — v1.18
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -43,7 +43,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   the server keeps ONE long-lived subscription open to a public ntfy-compatible
   broker (`notify_server`, default `https://ntfy.sh`; `notify_topic`, default
   `phonemote-releases`). The release workflow publishes a single short message
-  (`v1.17`) there, so running installs see the banner within seconds instead of
+  (`v1.18`) there, so running installs see the banner within seconds instead of
   waiting for a periodic check. If the subscription cannot be established, the
   public GitHub release feed (`/releases.atom`, no API rate limit) is read at most
   every 15 minutes as a fallback. The "Check now" button still asks the GitHub
@@ -63,7 +63,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.17"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.18"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -83,7 +83,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.17",
+  "ok": true, "version": "1.18",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -118,8 +118,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.17", "latest": "1.17.0",
-  "available": false, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.17.0",
+  "ok": true, "enabled": true, "current": "1.17", "latest": "1.18.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.18.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }
@@ -239,13 +239,23 @@ piles up.
 - If the machine is not Windows or the capture fails → 500 `{"ok": false, ...}`.
   Never a traceback to the client.
 - Headers: `Content-Type: image/jpeg` or `image/png`, `Cache-Control: no-store`,
-  `X-Monitors: n`, `X-Frame: WxH` (real frame size) and `X-Capture-Time: ms` (how
-  long the server took).
+  `X-Monitors: n`, `X-Frame: WxH` (real frame size), `X-Capture-Time: ms` (how long
+  the server took) and `ETag` (hash of the frame).
+- Since 1.18 the screen is grabbed by a background producer (`stream_producer`,
+  default `true`) at up to `stream_fps` frames per second (default 30), one
+  producer per (monitor, width, quality, format) combination; a request just hands
+  over the newest frame instead of waiting for a grab (~25-40 ms). Producers stop
+  by themselves after 5 s without requests. With `stream_producer: false` the
+  request captures the frame itself (slower but simpler).
+- Frames are captured with the fast `StretchBlt` COLORONCOLOR mode (about half the
+  cost of HALFTONE); `/api/screenshot` keeps HALFTONE for quality.
+- Repeating `If-None-Match: <ETag>` when the screen has not changed answers
+  `304` with no body (the phone keeps the frame it already shows: no decode, no
+  paint, no bandwidth). It is the phone that must send the header.
 - Measured on this machine (1920x1080 monitor → 1280x720 JPEG q70): capture + JPEG
-  ≈ 33 ms per frame, ≈ 80 KB, i.e. up to ≈ 30 fps if the client asks for it. The UI
-  requests 10–20 fps in practice or "auto" depending on how fast the phone paints.
-  Recommended UI tuning: if the phone takes more than 120 ms between frames, drop
-  to 960 px width or quality 60 automatically.
+  ≈ 30 ms per frame, ≈ 90 KB; with the producer the client loop costs ≈ 13 ms
+  (fetch, decode, paint) and the mirror reaches ≈ 20-30 fps, limited by the capture.
+  The UI shows painted frames per second ("Idle" when nothing changes).
 - This request bypasses the general rate limit; it uses
   `stream_requests_per_minute` (3600 by default).
 

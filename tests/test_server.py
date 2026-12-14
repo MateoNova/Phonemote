@@ -1,4 +1,4 @@
-"""Tests for the Phonemote server. They never run real actions (MANDO_DRY_RUN=1).
+﻿"""Tests for the Phonemote server. They never run real actions (MANDO_DRY_RUN=1).
 
 Run:  py -3.12 -m unittest discover -s tests -v
 """
@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,19 +59,23 @@ class RunningServer:
 
     # -- requests -----------------------------------------------------------
     def request(self, method: str, path: str, body: dict | None = None,
-                token: str | None = TOKEN) -> tuple[int, bytes, str]:
+                token: str | None = TOKEN,
+                headers: dict | None = None) -> tuple[int, bytes, str]:
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        headers = {}
+        extra = {}
         if token is not None:
-            headers["X-Token"] = token
+            extra["X-Token"] = token
+        extra.update(headers or {})
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
-        connection.request(method, path, body=data, headers=headers)
+            extra["Content-Type"] = "application/json"
+        connection.request(method, path, body=data, headers=extra)
         response = connection.getresponse()
         content = response.read()
         mime = response.getheader("Content-Type", "")
+        self.last_headers = {key.lower(): value
+                             for key, value in response.getheaders()}
         connection.close()
         return response.status, content, mime
 
@@ -701,6 +706,52 @@ class TestStream(unittest.TestCase):
         length = int.from_bytes(png[start - 4:start], "big")
         raw = zlib.decompress(png[start + 4:start + 4 + length])
         self.assertEqual(raw[1:9], bytes([30, 20, 10, 255] * 2))
+
+
+class TestStreamProducer(unittest.TestCase):
+    """v1.18: background producer, ETag and 304 answers."""
+
+    FIXED = (b"fake-frame", "image/jpeg", 640, 360, 4)
+
+    def test_etag_and_304_when_the_screen_does_not_change(self):
+        with mock.patch.object(server, "stream_frame", return_value=self.FIXED):
+            s = RunningServer(stream_producer=True)
+            try:
+                status, content, _ = s.request("GET", "/api/stream")
+                self.assertEqual(status, 200)
+                self.assertEqual(content, b"fake-frame")
+                etag = s.last_headers.get("etag", "")
+                self.assertTrue(etag)
+                status, content, _ = s.request(
+                    "GET", "/api/stream", headers={"If-None-Match": etag})
+                self.assertEqual(status, 304)
+                self.assertEqual(content, b"")
+            finally:
+                s.stop()
+
+    def test_stream_works_without_the_producer(self):
+        with mock.patch.object(server, "stream_frame", return_value=self.FIXED):
+            s = RunningServer(stream_producer=False)
+            try:
+                status, content, mime = s.request("GET", "/api/stream")
+                self.assertEqual(status, 200)
+                self.assertEqual(content, b"fake-frame")
+                self.assertEqual(mime, "image/jpeg")
+            finally:
+                s.stop()
+
+    def test_producer_is_stopped_with_the_server(self):
+        with mock.patch.object(server, "stream_frame", return_value=self.FIXED):
+            s = RunningServer(stream_producer=True)
+            s.request("GET", "/api/stream")
+            producer = list(s.srv.producers._items.values())[0]
+            try:
+                s.stop()
+                deadline = time.monotonic() + 3
+                while producer.is_alive() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+            finally:
+                self.assertFalse(producer.is_alive())
 
 
 class TestStreamImage(unittest.TestCase):
