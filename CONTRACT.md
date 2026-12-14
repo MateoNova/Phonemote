@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.16
+# Phonemote HTTP API — v1.17
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -25,6 +25,11 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   window of its own: `--console` attaches to the terminal it is started from and
   prints the link and the ASCII QR code there; without a terminal the startup
   messages are appended to `phonemote.log` next to the executable.
+- The desktop window also surfaces update alerts from the checker below: an amber
+  banner ("Phonemote vX.Y.Z is available - click to update"), a one-time toast in
+  the bottom-right corner when a newer release is detected while the app runs, and
+  a "Check for updates" link that shows "You're up to date (vX.Y.Z)" after a manual
+  check. Clicking the banner or the toast opens the release page in the browser.
 - Auto keyboard (config `auto_keyboard`, default `true`): after a left click the
   server also reports what the focused control contains so the phone can open
   its keyboard prefilled with the text already on the PC. This uses Windows UI
@@ -38,7 +43,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   the server keeps ONE long-lived subscription open to a public ntfy-compatible
   broker (`notify_server`, default `https://ntfy.sh`; `notify_topic`, default
   `phonemote-releases`). The release workflow publishes a single short message
-  (`v1.16`) there, so running installs see the banner within seconds instead of
+  (`v1.17`) there, so running installs see the banner within seconds instead of
   waiting for a periodic check. If the subscription cannot be established, the
   public GitHub release feed (`/releases.atom`, no API rate limit) is read at most
   every 15 minutes as a fallback. The "Check now" button still asks the GitHub
@@ -58,7 +63,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.16"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.17"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -78,7 +83,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 
 ```json
 {
-  "ok": true, "version": "1.16",
+  "ok": true, "version": "1.17",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -113,8 +118,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.16", "latest": "1.16.0",
-  "available": false, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.16.0",
+  "ok": true, "enabled": true, "current": "1.17", "latest": "1.17.0",
+  "available": false, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.17.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }

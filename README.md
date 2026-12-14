@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.16](https://img.shields.io/badge/API-v1.16-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.17](https://img.shields.io/badge/API-v1.17-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -17,7 +17,7 @@ continuous scrolling (like dragging the browser scrollbar), and **see the PC scr
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 The installed app also opens a small desktop window with the phone link and the QR code; closing that
 window keeps Phonemote running in the background. Everything stays on your local network (or goes
-through a private tunnel). This documentation covers API version **1.16**.
+through a private tunnel). This documentation covers API version **1.17**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -53,7 +53,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, the **Keyboard** switch, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, a QR code in the desktop window (installed app) or in the console, and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
-| **Desktop window** | The installed app opens a small window with the phone link and the QR code. Closing it keeps Phonemote running in the background; opening the app again from the Start menu brings it back. |
+| **Desktop window** | The installed app opens a small window with the phone link and the QR code, and announces new releases there: an amber banner, a one-time toast and a **Check for updates** link. Closing it keeps Phonemote running in the background; opening the app again from the Start menu brings it back. |
 | **Zero install** | Plain HTTP + a web page; works in phone browsers. No companion app, no cloud, no account. |
 
 **What it doesn't do:**
@@ -188,11 +188,15 @@ Phonemote notices new releases in seconds, without polling and without an accoun
 What you see:
 
 - A console run (from source or started with `--console`) prints
-  `Update available: vX.Y (you have v1.16) -> <release url>` when a check finds a newer release.
+  `Update available: vX.Y (you have v1.17) -> <release url>` when a check finds a newer release.
+- The installed app's desktop window marks it too: an amber **Phonemote vX.Y.Z is available - click to
+  update** banner at the top, a one-time toast in the bottom-right corner of the screen when the release
+  is detected while the app runs, and a **Check for updates** link that reports
+  `You're up to date (vX.Y.Z)`. Clicking the banner or the toast opens the release page.
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.16).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.17).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
@@ -224,9 +228,14 @@ fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
 ## The window
 
-The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.16**:
+The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.17**:
 
 - A status dot and **Phonemote is running** with the version, and ``<machine> · N monitor(s)`` below it.
+- Update alerts: when a newer release is known, an amber banner reads **Phonemote vX.Y.Z is available -
+  click to update** (clicking it opens the release page) and the **Check for updates** link at the bottom
+  checks manually and shows `You're up to date (vX.Y.Z)`. A release detected while the app runs also
+  pops a one-time toast in the bottom-right corner of the screen; clicking the toast opens the release
+  page too.
 - The phone link in a read-only field, with **Copy link** and **Open in browser**.
 - The QR code of that link, with **Scan this code with your phone, or copy the link.** and **Both must
   be on the same Wi-Fi network.**
@@ -423,7 +432,7 @@ changes restart the live stream.
 | **Keyboard** | **Open the keyboard when I click a text field** (default on) | After a left click on a text field on the PC (Mirror tap, touchpad tap or the **Left** button), open the phone keyboard prefilled with the text already in that field. Turned off, the keyboard only opens with the **⌨ Keyboard** button (still prefilled). |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.16 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab. |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.17 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -621,12 +630,12 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.16"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.16`). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.17"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.17`). |
 | `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.16","latest":"1.16.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.17","latest":"1.17.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
 | `GET /api/focus` | Requires a token. Returns `{"ok":true,"keyboard":{...}}` for the control that currently has the PC keyboard focus: `editable`, `password`, `control`, `text` (up to 4000 characters, `\r\n` line endings), `caret` (insertion offset from the start) and `truncated`. Used by the phone keyboard to reopen with the text that is already on the PC. `editable` is false when the focus is not a text field, when UI Automation is unavailable or when `auto_keyboard` is off; password fields report `password: true` and an empty `text`. |
 | `POST /api/gui/show` | Brings the running window back to the screen; this is how the app re-opens itself when you launch it again. No token, but only accepted from this machine (403 from the network) and 409 when the instance runs in console mode and has no window. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. Left clicks (`click`, `click_at`, `double_click` with the left button) also carry a `keyboard` object like the one from `GET /api/focus`, so the phone can open its keyboard with the text already in the field that was just clicked; right and middle clicks never include it. |
@@ -719,7 +728,7 @@ phonemote/
   build_windows.ps1    builds phonemote.exe and the installer locally
   installer.iss        Inno Setup script for the installer
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.16
+  CONTRACT.md          API contract v1.17
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md

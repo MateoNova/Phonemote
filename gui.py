@@ -26,6 +26,7 @@ FG = "#e6edf3"
 DIM = "#9198a1"
 ACCENT = "#4493f8"
 OK = "#3fb950"
+WARN = "#e3b341"
 BORDER = "#30363d"
 FONT = "Segoe UI"
 
@@ -69,7 +70,14 @@ class _Window:
         self.version = version
         from server import access_url  # local import to avoid a cycle at import time
         self.url = access_url(cfg, port)
+        self._update_state: dict = {}
+        self._offered_latest: str | None = None
+        self._checking = False
+        self._check_done = True
+        self._banner_shown = False
+        self._toast = None
         self._build()
+        self.root.after(1500, self._poll_updates)
         if background:
             root.withdraw()
         else:
@@ -103,7 +111,18 @@ class _Window:
         subtitle = f"{machine}  ·  {monitors} monitor{'s' if monitors != 1 else ''}"
         self._label(outer, subtitle, size=9, color=DIM).pack(anchor="w", pady=(4, 12))
 
-        self._label(outer, "PHONE LINK", size=8, bold=True, color=DIM).pack(anchor="w")
+        # Update banner: hidden until a newer release is known.
+        self.update_bar = self._frame(outer)
+        self.update_link = _tk_label(
+            self.update_bar, text="", fg=WARN, bg=BG, cursor="hand2",
+            font=(FONT, 9, "bold"), anchor="w")
+        self.update_link.pack(side="left")
+        self.update_link.bind("<Button-1>", lambda _e: self.open_release())
+        self.update_bar.pack_forget()
+
+        self.phone_heading = self._label(outer, "PHONE LINK", size=8, bold=True,
+                                         color=DIM)
+        self.phone_heading.pack(anchor="w")
         card = _tk_frame(outer, bg=PANEL, highlightbackground=BORDER,
                          highlightthickness=1)
         card.pack(fill="x", pady=(4, 8))
@@ -153,8 +172,14 @@ class _Window:
                     "Open the window again from the Start menu.",
                     size=9, color=DIM).pack(anchor="w", pady=(0, 12))
 
+        checks = self._frame(outer)
+        checks.pack(fill="x", pady=(6, 0))
+        self._link(checks, "Check for updates", self.manual_check).pack(side="left")
+        self.update_status = self._label(checks, "", size=8, color=DIM)
+        self.update_status.pack(side="right")
+
         footer = self._frame(outer)
-        footer.pack(fill="x")
+        footer.pack(fill="x", pady=(10, 0))
         self._button(footer, "Hide window", self.hide).pack(side="left")
         self._button(footer, "Quit Phonemote", self.quit, danger=True).pack(side="right")
 
@@ -166,6 +191,15 @@ class _Window:
         height = self.root.winfo_height()
         x = (self.root.winfo_screenwidth() - width) // 2
         y = (self.root.winfo_screenheight() - height) // 3
+        self.root.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
+
+    def _fit_window(self) -> None:
+        """Grow or shrink the window when the update banner appears/disappears."""
+        self.root.update_idletasks()
+        width = max(self.root.winfo_width(), self.root.winfo_reqwidth())
+        height = max(self.root.winfo_height(), self.root.winfo_reqheight())
+        x = self.root.winfo_x()
+        y = self.root.winfo_y()
         self.root.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
 
     def _set_icon(self, root) -> None:
@@ -207,6 +241,142 @@ class _Window:
                             activeforeground=FG, relief="flat", bd=0,
                             padx=12, pady=6, font=(FONT, 9), cursor="hand2")
         return button
+
+    def _link(self, parent, text: str, command):
+        label = _tk_label(parent, text=text, fg=ACCENT, bg=BG,
+                          font=(FONT, 9), anchor="w", cursor="hand2")
+        label.bind("<Button-1>", lambda _e: command())
+        return label
+
+    # -- updates ------------------------------------------------------------
+    def manual_check(self) -> None:
+        """Ask GitHub for the newest release without blocking the window."""
+        if self._checking:
+            return
+        self._checking = True
+        self._check_done = False
+        self.update_status.configure(text="Checking...", fg=DIM)
+
+        def worker() -> None:
+            try:
+                self.server.updates.check(force=True)
+            except Exception:  # noqa: BLE001 - best effort only
+                pass
+            self._check_done = True
+
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(200, self._await_check)
+
+    def _await_check(self) -> None:
+        """Poll from the main thread: tkinter is not thread safe."""
+        if not self._check_done:
+            self.root.after(200, self._await_check)
+            return
+        self._after_check()
+
+    def _after_check(self) -> None:
+        self._checking = False
+        info = self.server.updates.snapshot()
+        self._render_update(info)
+        if not info.get("available"):
+            newest = str(info.get("latest") or self.version)
+            self.update_status.configure(text=f"You're up to date (v{newest})",
+                                         fg=OK)
+            self.root.after(5000, self._clear_status)
+
+    def _clear_status(self) -> None:
+        if not self._checking:
+            self.update_status.configure(text="", fg=DIM)
+
+    def _poll_updates(self) -> None:
+        """Refresh the banner from the checker (updated by push or feed)."""
+        try:
+            info = self.server.updates.snapshot()
+        except Exception:  # noqa: BLE001 - never break the window
+            info = {}
+        if info:
+            self._render_update(info)
+        self.root.after(2000, self._poll_updates)
+
+    def _render_update(self, info: dict) -> None:
+        self._update_state = info
+        latest = str(info.get("latest") or "")
+        available = bool(info.get("available")) and bool(latest)
+        if not available:
+            if self._banner_shown:
+                self.update_bar.pack_forget()
+                self._banner_shown = False
+                self._fit_window()
+            return
+        self.update_link.configure(
+            text=f"Phonemote v{latest} is available - click to update")
+        if not self._banner_shown:
+            self.update_bar.pack(fill="x", pady=(0, 10),
+                                 before=self.phone_heading)
+            self._banner_shown = True
+            self._fit_window()
+        if latest != self._offered_latest:
+            self._offered_latest = latest
+            self._show_toast(latest)
+
+    def open_release(self) -> None:
+        url = str(self._update_state.get("url") or "")
+        if not url:
+            from updates import DEFAULT_REPO  # local import: no cycle at import time
+            repo = str(self.cfg.get("update_repo") or DEFAULT_REPO)
+            url = f"https://github.com/{repo}/releases/latest"
+        self.close_toast()
+        webbrowser.open(url)
+
+    def _show_toast(self, latest: str) -> None:
+        """A small window in the corner, so the alert is noticed on the desktop."""
+        tk = _tk_imports()
+        self.close_toast()
+        try:
+            toast = tk.Toplevel(self.root)
+        except Exception:  # noqa: BLE001 - window already gone
+            return
+        toast.overrideredirect(True)
+        try:
+            toast.attributes("-topmost", True)
+        except Exception:  # noqa: BLE001
+            pass
+        toast.configure(bg=BG)
+        width, height = 372, 124
+        x = max(0, toast.winfo_screenwidth() - width - 24)
+        y = max(0, toast.winfo_screenheight() - height - 70)
+        toast.geometry(f"{width}x{height}+{x}+{y}")
+        frame = _tk_frame(toast, bg=PANEL, highlightbackground=ACCENT,
+                          highlightthickness=1)
+        frame.pack(fill="both", expand=True)
+        inside = self._frame(frame, padx=14, pady=10)
+        inside.pack(fill="both", expand=True)
+        self._label(inside, "Phonemote update available", size=10,
+                    bold=True).pack(anchor="w")
+        self._label(inside, f"Version {latest} is ready to install.",
+                    size=9, color=DIM).pack(anchor="w", pady=(2, 8))
+        self._link(inside, "Open the download page", self.open_release).pack(anchor="w")
+
+        def bind_click(widget) -> None:
+            widget.bind("<Button-1>", lambda _e: self.open_release())
+            for child in widget.winfo_children():
+                bind_click(child)
+
+        bind_click(toast)
+        self._toast = toast
+        toast.after(25000, self.close_toast)
+        try:
+            self.root.bell()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def close_toast(self) -> None:
+        toast, self._toast = self._toast, None
+        if toast is not None:
+            try:
+                toast.destroy()
+            except Exception:  # noqa: BLE001 - already destroyed
+                pass
 
     # -- actions ------------------------------------------------------------
     def _select_url(self) -> None:

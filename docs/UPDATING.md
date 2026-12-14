@@ -2,7 +2,7 @@
 
 Phonemote learns about new releases in seconds through a push notification from a public
 [ntfy](https://ntfy.sh) topic, with the public GitHub release feed as a fallback. This page explains
-the whole chain (config â†’ release workflow â†’ broker â†’ your PC â†’ banner), how to update each build, and
+the whole chain (config → release workflow → broker → your PC → banner), how to update each build, and
 what to do when something goes wrong.
 
 ## How updates work
@@ -16,7 +16,7 @@ what to do when something goes wrong.
    followed (`MateoNova/Phonemote` by default).
 2. **Publishing**: the release workflow (`.github/workflows/release.yml`) runs on every `v*` tag,
    publishes the GitHub release, and then posts one short message to the topic: the version tag, for
-   example `v1.16`. Two repository variables control that step: `NOTIFY_TOPIC` (topic name, default
+   example `v1.17`. Two repository variables control that step: `NOTIFY_TOPIC` (topic name, default
    `phonemote-releases`) and `NOTIFY_PUSH` (set it to `false` to skip the publish step entirely).
 3. **Subscription**: every running install keeps exactly one long-lived HTTPS subscription open to
    `https://ntfy.sh/phonemote-releases/sse`. A console run (from source or started with `--console`)
@@ -45,18 +45,23 @@ release URL, date) lives in memory and disappears when the server stops; nothing
 ## What you see
 
 - **Banner**: a slim **Update available: vX.Y** strip under the header on every tab, with a
-  **Download** link and a Ã— button. Dismissing it stores that version in `localStorage`
+  **Download** link and a × button. Dismissing it stores that version in `localStorage`
   (`mando_update_dismissed`); the same version will not appear again, but a newer one will.
-- **Settings > Updates**: `Phonemote v1.16 on YOUR-PC`, a **Check for updates** button with a
-  **Checkingâ€¦** state, and the result:
-  - `You're up to date (v1.16).`
-  - `Update available: v1.16.0` with **Download** and "Download and replace your copy to update."
+- **Settings > Updates**: `Phonemote v1.17 on YOUR-PC`, a **Check for updates** button with a
+  **Checking…** state, and the result:
+  - `You're up to date (v1.17).`
+  - `Update available: v1.17.0` with **Download** and "Download and replace your copy to update."
   - `Could not check for updates right now.` (the button becomes **Try again**)
   - `Update checks are turned off on the PC.` when `check_updates` is false
   - `Last checked 21:04` when the server has checked at least once.
 - **Console**: a console run (from source or started with `--console`) prints, at startup,
-  `Update available: vX.Y (you have v1.16) -> <release url>` when a newer release is known, and the
-  subscription line mentioned above. The desktop window does not show these lines.
+  `Update available: vX.Y (you have v1.17) -> <release url>` when a newer release is known, and the
+  subscription line mentioned above. The desktop window shows its own alert (see below).
+- **Desktop window**: when a newer release is known, an amber banner **Phonemote vX.Y.Z is available -
+  click to update** appears at the top of the window, and a **Check for updates** link at the bottom
+  checks manually and shows `You're up to date (vX.Y.Z)`. A release detected while the app runs also
+  pops a one-time toast in the bottom-right corner of the screen; it closes by itself after 25 seconds. Clicking the banner or the toast opens
+  the release page in the browser; updating is still a manual download from there.
 
 A 401, a 404 (older server) or being offline makes the app stay quiet and never breaks the page.
 
@@ -128,7 +133,7 @@ files is enough. After a large version jump, run the task once manually to confi
   `{"event": "message", "message": "vX.Y"}`. If you publish your own releases, set the same topic in
   the `NOTIFY_TOPIC` repository variable.
 - **Follow a fork**: set `"update_repo": "your-name/your-repo"`. The repository must be public and
-  publish GitHub Releases with numeric tags like `v1.16.0`.
+  publish GitHub Releases with numeric tags like `v1.17.0`.
 - **Offline mirror or tests**: `MANDO_UPDATE_URL` overrides the REST API URL and
   `MANDO_UPDATE_FEED_URL` overrides the release feed URL for that run. The feed must return Atom XML
   with versioned entry titles. These are meant for testing, not for normal use.
