@@ -7,7 +7,7 @@
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white&style=flat-square)](#requirements)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
-[![API v1.17](https://img.shields.io/badge/API-v1.17-6A5ACD?style=flat-square)](CONTRACT.md)
+[![API v1.18](https://img.shields.io/badge/API-v1.18-6A5ACD?style=flat-square)](CONTRACT.md)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
@@ -17,7 +17,7 @@ continuous scrolling (like dragging the browser scrollbar), and **see the PC scr
 (Mirror tab) to tap exactly where you want. Nothing to install on the phone — just open the link.
 The installed app also opens a small desktop window with the phone link and the QR code; closing that
 window keeps Phonemote running in the background. Everything stays on your local network (or goes
-through a private tunnel). This documentation covers API version **1.17**.
+through a private tunnel). This documentation covers API version **1.18**.
 
 The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 
@@ -49,7 +49,7 @@ The contract for the server's behavior is [`CONTRACT.md`](CONTRACT.md).
 |---|---|
 | **Power** | Shut down, restart, sleep, lock, sign out and cancel a pending shutdown, with a configurable countdown. `safe_mode` disables the destructive ones. |
 | **Remote** | Laptop-style touchpad: drag to move the cursor, tap to left-click, press and hold to drag and drop, two fingers to scroll, two-finger tap for right-click. A 🎯 Precision chip slows the pointer, and the cursor map under the pad is interactive: tap or drag it to jump the pointer to that exact spot. Three labelled emoji buttons: 👆 Left, 🖱️ Middle, 👆👆 Right. Drag the vertical scroll bar beside them for smooth, continuous scrolling: the further from the middle, the faster; release to stop, and a quick tap above or below the middle scrolls one step. **Scroll speed** (Slow/Standard/Fast) lives in Settings. A media and volume cluster: ⏮ Previous, ⏯ Play or pause, ⏭ Next, 🔊 Volume up, 🔉 Volume down, 🔇 Mute. Air mode and help sit in a collapsible **Air mode and help** panel, and the top bar is hidden on this tab to give the touchpad more room. |
-| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC (it opens by itself, prefilled, when you click a text field). |
+| **Mirror** | The PC screen live on your phone: absolute tap-to-click, double tap, long-press drag, two-finger zoom and pan, fullscreen, and a floating keyboard for typing on the PC (it opens by itself, prefilled, when you click a text field). A background producer keeps it at 20-30 fps and a still screen sends no data. |
 | **Apps & links** | Launch the apps defined in `config.json` and open URLs in the PC browser (optionally restricted to `allowed_domains`). |
 | **Settings** | Per-device preferences, saved in this browser only: touchpad **Pointer speed** and **Precision speed**, Mirror **Image quality** and **Image size**, the **Keyboard** switch, **Vibration** and **Keep the screen on**, the connection summary with **Copy link** / **Forget token**, and a reset to defaults. |
 | **Access** | Token authentication, a QR code in the desktop window (installed app) or in the console, and in the PC browser card, `public_url` for tunnels, per-IP rate limits and an audit log. |
@@ -188,7 +188,7 @@ Phonemote notices new releases in seconds, without polling and without an accoun
 What you see:
 
 - A console run (from source or started with `--console`) prints
-  `Update available: vX.Y (you have v1.17) -> <release url>` when a check finds a newer release.
+  `Update available: vX.Y (you have v1.18) -> <release url>` when a check finds a newer release.
 - The installed app's desktop window marks it too: an amber **Phonemote vX.Y.Z is available - click to
   update** banner at the top, a one-time toast in the bottom-right corner of the screen when the release
   is detected while the app runs, and a **Check for updates** link that reports
@@ -196,7 +196,7 @@ What you see:
 - The web app shows a slim **Update available: vX.Y** banner under the header on every tab, with a
   **Download** link and a dismiss button. Dismissing remembers that version; a newer one appears again.
 - **Settings > Updates** shows the running version and machine, a **Check for updates** button, the
-  result (`You're up to date (v1.17).`, `Update available: vX.Y` or `Could not check for updates right
+  result (`You're up to date (v1.18).`, `Update available: vX.Y` or `Could not check for updates right
   now.`) and the time of the last check, plus the Download link when a newer release exists.
 
 The only traffic that leaves the PC is the subscription to the notification broker (a plain HTTPS
@@ -228,7 +228,7 @@ fails, is in [`docs/UPDATING.md`](docs/UPDATING.md).
 
 ## The window
 
-The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.17**:
+The installed app (portable `.exe` or installer) opens a small dark window titled **Phonemote v1.18**:
 
 - A status dot and **Phonemote is running** with the version, and ``<machine> · N monitor(s)`` below it.
 - Update alerts: when a newer release is known, an amber banner reads **Phonemote vX.Y.Z is available -
@@ -352,8 +352,11 @@ cursor does not build up lag.
 ## See and control your PC from your phone
 
 The **Mirror** tab shows the PC screen live and turns the phone into an absolute mouse: you do not
-move a relative cursor, you touch the exact spot. The target is 10-20 frames per second; on the same
-Wi-Fi, with Pillow installed, the usual result is 15-18 fps.
+move a relative cursor, you touch the exact spot. Since 1.18 the screen is grabbed by a background
+producer, so each request hands over the newest frame instead of waiting for a capture. On the same
+Wi-Fi, with Pillow installed, the usual result at 1280 px on a 1080p screen is 20-30 painted frames
+per second. A still screen costs no bandwidth: the phone keeps the frame it already shows and the
+producer stops by itself after 5 s without requests.
 
 - **Short tap**: left click right at the tapped spot.
 - **Double tap**: double click.
@@ -369,11 +372,14 @@ Wi-Fi, with Pillow installed, the usual result is 15-18 fps.
   Backspace, arrows and Delete). Tapping a text field on the PC opens it by itself, prefilled with
   the text that is already there (see [Typing from the phone](#typing-from-the-phone)). While the
   keyboard is open, Mirror taps and the touchpad are paused so no ghost clicks are generated.
-- **fps indicator**: the bar shows frames per second and the current width; if the phone cannot keep
-  up, lower the width and quality on its own.
+- **fps indicator**: the bar shows painted frames per second and the current width; **Idle** means
+  the screen has not changed and nothing is being sent. If the phone cannot keep up, lower the width
+  and quality on its own.
 
 The stream only runs while the Mirror tab is open: switching tabs or minimizing the app stops it, and
-no lag builds up because each frame is requested after the previous one has been painted.
+no lag builds up because each frame is requested after the previous one has been painted. When the
+screen does not change the phone repeats its `ETag` and the server answers `304` with no body, so the
+request costs almost nothing.
 
 > [!WARNING]
 > The Mirror tab and its keyboard give full control of the PC (mouse, keystrokes and text). Use it
@@ -405,11 +411,14 @@ you close it with Escape.
 
 - **Install Pillow**: `py -3.12 -m pip install pillow`. With Pillow every frame is JPEG; without it the
   server uses its own PNG encoder, which is much slower and produces frames of several MB.
-- **Decent Wi-Fi**: the Mirror tab moves about 80 KB per frame at 1280x720 with JPEG (hundreds of KB/s
-  during active use). On 4G or weak Wi-Fi, lower the width.
+- **Decent Wi-Fi**: the Mirror tab moves about 90 KB per frame at 1280x720 with JPEG (hundreds of KB/s
+  during active use); a still screen sends nothing, so an idle desktop costs no bandwidth. On 4G or
+  weak Wi-Fi, lower the width.
+- **Producer**: the background grabber runs at up to `stream_fps` frames per second (default 30); set
+  `stream_producer` to `false` in `config.json` to capture on demand instead (simpler, slower).
 - **Lower `width`/`quality`** if the network cannot keep up. The phone already does this on its own
   when it detects slow cycles; you can also change the defaults in the Mirror controls of the
-  **Settings** tab (see [Settings](#settings)) or in `config.json` (`stream_width`, `stream_quality`).
+  **Settings** tab (see [Settings](#settings)) or in `config.json` (`stream_width`, `stream_quality`, `stream_fps`).
 - **Limits**: 3600 mirror frames/minute per IP, one monitor at a time, and the stream only runs with
   the tab open. Past the limit the server answers 429.
 
@@ -432,7 +441,7 @@ changes restart the live stream.
 | **Keyboard** | **Open the keyboard when I click a text field** (default on) | After a left click on a text field on the PC (Mirror tap, touchpad tap or the **Left** button), open the phone keyboard prefilled with the text already in that field. Turned off, the keyboard only opens with the **⌨ Keyboard** button (still prefilled). |
 | **Feedback** | **Vibration** (default on) | A short buzz when you press the remote keys; turning it back on buzzes once to confirm. |
 | | **Keep the screen on** (default on) | Screen Wake Lock while the Remote or Mirror tab is visible, so the phone does not sleep mid-use. Browsers that do not support it (iOS Safari) ignore it silently. |
-| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.17 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
+| **Updates** | Phonemote version, **Check for updates**, result and **Download** | Shows `Phonemote v1.18 on YOUR-PC` from `/api/status`, whether a newer release exists with a Download link, and the time of the last check. Updates arrive by push (instant ntfy subscription, 15-minute feed fallback); the button forces a REST API check and opening Settings also refreshes it. The same result drives the **Update available** banner at the top of every tab, and the desktop window of the installed app shows it too (amber banner and a one-time corner toast). |
 | **Connection** | Machine, version and access link | The PC name, the server version and the access link with the token masked as `?t=••••`. **Copy link** copies the full link with the token; **Forget token on this device** asks for confirmation, deletes the token from this browser and returns to the token screen. |
 | **Reset** | **Reset settings to defaults** | Restores every value above, after the usual two-tap confirmation. |
 
@@ -458,6 +467,8 @@ It is created on first run. Main fields:
 | `requests_per_minute` | `600` | General `/api` requests per IP per minute. Pointer actions have their own quota (6000/min) and mirror frames another (`stream_requests_per_minute`). |
 | `stream_width` | `1280` | Default Mirror frame width (320..1920). Optional: 1280 if missing. |
 | `stream_quality` | `70` | Default Mirror JPEG quality (30..95). Optional: 70 if missing. |
+| `stream_fps` | `30` | Target frames per second of the Mirror background producer. Optional: 30 if missing. |
+| `stream_producer` | `true` | Capture frames in a background producer so `/api/stream` hands over the newest frame instead of waiting for a grab. `false` captures on demand (slower but simpler). Optional: true if missing. |
 | `stream_requests_per_minute` | `3600` | Mirror frames per IP per minute (`/api/stream`). Optional: 3600 if missing. |
 | `public_url` | empty | URL encoded in the QR code and the card link when you use a tunnel, e.g. `https://my-pc.tailnet.ts.net/?t=TOKEN`. Empty = `http://LAN_IP:PORT/?t=TOKEN`. |
 | `machine_name` | empty | Computer name shown in the phone UI and the desktop window. Empty = the Windows computer name. |
@@ -630,12 +641,12 @@ QR SVG. Parameter ranges, validation rules and exact response shapes are defined
 
 | Method and path | Description |
 |---|---|
-| `GET /api/health` | No token. `{"ok":true,"version":"1.17"}` to check the server is alive. |
-| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.17`). |
-| `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`) and `X-Capture-Time` (ms) headers. Its own limit: `stream_requests_per_minute` (3600/min). |
+| `GET /api/health` | No token. `{"ok":true,"version":"1.18"}` to check the server is alive. |
+| `GET /api/status` | Machine, network, windows, `monitors` (index, primary, position and size), `cursor` (current pointer position in virtual-desktop pixels; dry-run tracks it in memory), battery, `update_available` (true when the last check found a newer release), available actions and `version` (`1.18`). |
+| `GET /api/stream` | One Mirror frame. Parameters: `monitor` (default 1; 400 if it does not exist), `width` (320..1920, default `stream_width` = 1280; never upscales), `quality` (30..95, default `stream_quality` = 70; JPEG only) and `format` (`auto`\|`jpeg`\|`png`; `jpeg` returns 400 without Pillow). Returns `image/jpeg` or `image/png` with `Cache-Control: no-store` and the `X-Monitors`, `X-Frame` (`WxH`), `X-Capture-Time` (ms) and `ETag` headers. Since 1.18 a background producer (up to `stream_fps`, default 30) supplies the newest frame; sending the `ETag` back in `If-None-Match` answers `304` with no body while the screen has not changed. Its own limit: `stream_requests_per_minute` (3600/min). |
 | `GET /api/screenshot` | Screen as `image/png`. Parameters: `monitor` (1..n; omitted or `all` = full virtual desktop; 400 if it does not exist) and `width` (320..1600, default 1600; out-of-range values are clamped). `X-Monitors` header with the monitor count. The web UI does not use it. |
 | `GET /api/qr` | Requires a token. Returns `image/svg+xml` with the access-link QR code: `public_url` if configured; otherwise `http://LAN_IP:PORT/?t=TOKEN`. Optional `url` parameter overrides the encoded link. |
-| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.17","latest":"1.17.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
+| `GET /api/update` | Latest known release: `{"ok":true,"enabled":true,"current":"1.18","latest":"1.18.0","available":true,"url":"https://github.com/...","published_at":"...","checked_at":"...","source":"api","error":null}`. Requires a token. `source` is `"api"`, `"feed"` or `null` and says where the data came from. The button (`?force=1`) asks the GitHub API; without `force` the cached snapshot is returned (one hour; failures retried after five minutes) and the API falls back to the public release feed when unavailable. Push messages from the broker only trigger a cheap feed refresh. `enabled` is false when `check_updates` is off. |
 | `GET /api/focus` | Requires a token. Returns `{"ok":true,"keyboard":{...}}` for the control that currently has the PC keyboard focus: `editable`, `password`, `control`, `text` (up to 4000 characters, `\r\n` line endings), `caret` (insertion offset from the start) and `truncated`. Used by the phone keyboard to reopen with the text that is already on the PC. `editable` is false when the focus is not a text field, when UI Automation is unavailable or when `auto_keyboard` is off; password fields report `password: true` and an empty `text`. |
 | `POST /api/gui/show` | Brings the running window back to the screen; this is how the app re-opens itself when you launch it again. No token, but only accepted from this machine (403 from the network) and 409 when the instance runs in console mode and has no window. |
 | `POST /api/action` | Body `{"action":"<name>", ...}`. Returns `{"ok":true,"message":"..."}`. Left clicks (`click`, `click_at`, `double_click` with the left button) also carry a `keyboard` object like the one from `GET /api/focus`, so the phone can open its keyboard with the text already in the field that was just clicked; right and middle clicks never include it. |
@@ -698,6 +709,15 @@ A Mirror frame (what the Mirror tab requests in a loop):
 Invoke-WebRequest "http://127.0.0.1:8765/api/stream?t=$t&width=1280&quality=70" -OutFile frame.jpg
 ```
 
+A frame carries an `ETag` (a hash of the image). Repeat the request with that value in
+`If-None-Match` and the answer is `304` with an empty body while the screen has not changed, which is
+what makes a still screen free. `curl.exe` shows both directly:
+
+```powershell
+curl.exe -s -o frame.jpg -D - "http://127.0.0.1:8765/api/stream?t=$t&width=1280&quality=70"
+curl.exe -s -o NUL -D - -H 'If-None-Match: "ETAG"' "http://127.0.0.1:8765/api/stream?t=$t"
+```
+
 An absolute click at 50% of monitor 1:
 
 ```powershell
@@ -728,7 +748,7 @@ phonemote/
   build_windows.ps1    builds phonemote.exe and the installer locally
   installer.iss        Inno Setup script for the installer
   mando.log            audit log (created at startup)
-  CONTRACT.md          API contract v1.17
+  CONTRACT.md          API contract v1.18
   docs/REMOTE-ACCESS.md
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md
