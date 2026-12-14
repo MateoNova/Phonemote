@@ -1,11 +1,11 @@
 ; Inno Setup script for Phonemote (per-user install, no admin required).
-; Build:  py -3.12 -m PyInstaller --noconfirm --clean --onefile --name phonemote --icon assets\icon.ico --add-data "static;static" server.py
+; Build:  .\build_windows.ps1   (builds dist\phonemote.exe and dist\app\phonemote\)
 ;         "C:\Users\<you>\AppData\Local\Programs\Inno Setup 6\ISCC.exe" installer.iss
 ; The version is taken from the "vX.Y.Z" git tag in CI; locally it defaults to the
 ; value below. Keep it in sync with VERSION in server.py.
 
 #ifndef AppVersion
-  #define AppVersion "1.21"
+  #define AppVersion "1.22"
 #endif
 
 #define AppName "Phonemote"
@@ -35,12 +35,10 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=assets\icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 UninstallDisplayName={#AppName}
-; Do not let Inno Setup use the Restart Manager with this app: a PyInstaller
-; one-file build runs as a bootloader parent plus the real child process, and
-; closing it through the Restart Manager can leave the old process behind while
-; the executable is being replaced. That is what produced the "Failed to load
-; Python DLL" dialog when upgrading an installation that was still running.
-; The [Code] section below stops the old instance explicitly instead.
+; Do not let Inno Setup use the Restart Manager with this app: the app is a
+; background server with an invisible window, and stopping it through the
+; Restart Manager produced half-started instances while the executable was being
+; replaced. The [Code] section below stops the old instance explicitly instead.
 CloseApplications=no
 RestartApplications=no
 
@@ -52,7 +50,11 @@ Name: "autostart"; Description: "Start Phonemote automatically when I sign in"; 
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
 
 [Files]
-Source: "dist\{#AppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; The installed app is a one-folder build: Python and the Tcl/Tk runtime live in
+; this folder instead of being unpacked to %TEMP% on every launch. That unpacking
+; was what produced the "Failed to load Python DLL" dialog on machines where
+; security software removed or locked files in the temporary _MEI folder.
+Source: "dist\app\phonemote\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "config.example.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "CONTRACT.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -80,9 +82,8 @@ var
   ResultCode: Integer;
   Command: String;
 begin
-  { A PyInstaller one-file build runs as a bootloader parent plus the real child
-    process, so the old instance has to go away before the executable is
-    replaced. Stop only the copies that run from this installation folder. }
+  { The app runs as a background server. Stop the copies that run from this
+    installation folder before replacing their files. }
   Result := '';
   NeedsRestart := False;
   Command := '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process -Name phonemote -ErrorAction SilentlyContinue | Where-Object { $_.Path -ieq ' + '''' + ExpandConstant('{app}\phonemote.exe') + '''' + ' } | Stop-Process -Force"';

@@ -26,6 +26,13 @@ jobs:
       - name: Build phonemote.exe
         run: py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name phonemote --icon "assets/icon.ico" --add-data "static;static" --add-data "assets;assets" --add-data "focus_helper.ps1;." --hidden-import gui server.py
 
+      - name: Build the installed app as a folder
+        # The installer ships this folder instead of the one-file exe so Windows
+        # does not unpack Python to %TEMP% on every launch (that unpacking is what
+        # produced "Failed to load Python DLL" when security software touched the
+        # temporary _MEI folder).
+        run: py -3.12 -m PyInstaller --noconfirm --clean --onedir --windowed --name phonemote --distpath "dist/app" --icon "assets/icon.ico" --add-data "static;static" --add-data "assets;assets" --add-data "focus_helper.ps1;." --hidden-import gui server.py
+
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 

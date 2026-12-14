@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.21
+# Phonemote HTTP API — v1.22
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -132,8 +132,8 @@ that check finishes, when updates are disabled, or when GitHub is unreachable.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.21", "latest": "1.21.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.21.0",
+  "ok": true, "enabled": true, "current": "1.22", "latest": "1.22.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.22.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }

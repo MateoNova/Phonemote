@@ -29,7 +29,7 @@ if ((Invoke-Native { py -3.12 -m pip install --quiet --disable-pip-version-check
     throw "pip install failed"
 }
 
-Write-Host "==> Building phonemote.exe" -ForegroundColor Cyan
+Write-Host "==> Building phonemote.exe (portable single file)" -ForegroundColor Cyan
 if (Test-Path build) { Remove-Item build -Recurse -Force }
 $code = Invoke-Native {
     py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name phonemote `
@@ -37,6 +37,15 @@ $code = Invoke-Native {
         --add-data "focus_helper.ps1;." --hidden-import gui server.py
 }
 if ($code -ne 0) { throw "PyInstaller failed ($code)" }
+
+Write-Host "==> Building the installed app as a folder (dist\app\phonemote)" -ForegroundColor Cyan
+$code = Invoke-Native {
+    py -3.12 -m PyInstaller --noconfirm --clean --onedir --windowed --name phonemote `
+        --distpath "dist\app" --icon "assets\icon.ico" `
+        --add-data "static;static" --add-data "assets;assets" `
+        --add-data "focus_helper.ps1;." --hidden-import gui server.py
+}
+if ($code -ne 0) { throw "PyInstaller (onedir) failed ($code)" }
 
 $isccCandidates = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",

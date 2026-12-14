@@ -108,6 +108,14 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.22**: the installer now installs a normal program folder (the portable `phonemote.exe` is
+  still a single file). The one-file build unpacked Python and Tk into `%TEMP%\_MEI…` on every
+  launch, and on some machines security software removed or locked files there, which made the app
+  fail with **Failed to load Python DLL**: reinstalling did not help because the problem was the
+  temporary folder, not the installation. The folder build starts faster, never unpacks to `%TEMP%`,
+  and cannot be hit by that failure. If your antivirus quarantined an old setup as a false positive
+  (`Trojan:Win32/Bearfoos.A!ml` was reported for 1.13/1.15 setups), allow it or add an exclusion
+  before installing. No API changes.
 - **1.21**: the phone keyboard shows the field's existing text and, when the field is empty, a
   grey hint instead of inventing a value; `set_edit` replaces the whole field value and puts the
   caret where you type (so "Hola que tal" → "Hola, que tal?" no longer leaves stray characters),
