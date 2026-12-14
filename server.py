@@ -20,6 +20,7 @@ import ipaddress
 import json
 import os
 import secrets
+import select
 import shutil
 import socket
 import subprocess
@@ -44,7 +45,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.27"
+VERSION = "1.28"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -439,6 +440,7 @@ def default_config() -> dict:
         "notify_topic": updates.DEFAULT_NOTIFY_TOPIC,
         "auto_keyboard": True,
         "tray_icon": True,
+        "links": [],
     }
 
 
@@ -1233,14 +1235,40 @@ class FrameProducer(threading.Thread):
                 continue
             elapsed = time.perf_counter() - start
             if self.interval and elapsed < self.interval:
-                if self._halt.wait(self.interval - elapsed):
-                    break
+                # time.sleep, not Event.wait: on Windows Event waits are
+                # quantized to ~15.6 ms, so a 6 ms pause would become 16 ms and
+                # the mirror would sit at ~22 fps instead of the 30 it asks for.
+                time.sleep(min(self.interval - elapsed, self.interval))
 
     def wait_frame(self, timeout: float = 3.0) -> tuple[bytes, str, int, int, int, str]:
         """The newest frame; the first one may take a whole capture."""
         deadline = time.monotonic() + timeout
         with self._cond:
             while self._frame is None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self._cond.wait(left)
+            frame = self._frame
+            error = self._error
+        if frame is None:
+            raise OSError(error or "the screen could not be captured")
+        return frame
+
+    def wait_new_frame(self, after_etag: str,
+                       timeout: float = 3.0) -> tuple[bytes, str, int, int, int, str]:
+        """The next frame whose etag differs from `after_etag` (event driven).
+
+        The WS loop waits here instead of polling: the producer publishes from
+        its own thread, so this wakes up the moment a new frame exists. Polling
+        with a fixed sleep added up to a full interval of jitter.
+        """
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                frame = self._frame
+                if frame is not None and frame[5] != after_etag:
+                    break
                 left = deadline - time.monotonic()
                 if left <= 0:
                     break
@@ -2053,6 +2081,7 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                     "X-Monitors": str(len(monitor_regions())),
                     "X-Frame": f"{f_width}x{f_height}",
                     "X-Capture-Time": str(ms),
+                    "X-Frame-Bytes": str(len(body)),
                     "ETag": '"%s"' % etag,
                 }
                 if self._if_none_match(etag):
@@ -2146,6 +2175,12 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
         producer = self.server.producers.frame(self.server, monitor, width,
                                                quality, fmt)
+        try:
+            wanted_fps = int(self._query().get("fps") or
+                             self.server.cfg.get("stream_fps", 30) or 30)
+        except (TypeError, ValueError):
+            wanted_fps = 30
+        min_interval = 1.0 / max(1, min(60, wanted_fps))
         closed = threading.Event()
         write_lock = threading.Lock()
 
@@ -2180,22 +2215,62 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
         threading.Thread(target=read_controls, daemon=True).start()
         last_etag = ""
+        last_sent = 0.0
+        skipped = 0
         try:
             while not closed.is_set():
+                # Keep the producer awake: it stops after 5 s without touches,
+                # and a silent producer would freeze the stream (no new frames).
+                producer.touch()
+                # Pace from the last frame we actually sent: wait out the rest
+                # of the interval and then take the newest frame. Sleeping
+                # before fetching (rather than dropping frames after the fact)
+                # keeps a stable cadence at the fps the phone asked for.
+                if last_sent:
+                    wait = last_sent + min_interval - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
                 try:
-                    body, _mime, _w, _h, _ms, etag = producer.wait_frame(3.0)
+                    body, _mime, _w, _h, _ms, etag = producer.wait_new_frame(
+                        last_etag, 3.0)
                 except OSError:
                     break
                 if etag == last_etag:
-                    time.sleep(0.005)
+                    time.sleep(0.002)
                     continue
+                now = time.monotonic()
+                if now - last_sent < min_interval:
+                    # The frame arrived a little early: hold it back (instead of
+                    # dropping it and fetching again, which skipped one frame and
+                    # cost a whole extra interval) and send it on time.
+                    time.sleep(min_interval - (now - last_sent))
+                # A slow phone (mobile data, Tailscale, a congested Wi-Fi) must
+                # not accumulate frames: TCP would queue them and the video
+                # would drift seconds behind. If the socket cannot take this
+                # frame right now, drop it and send the newest one later.
+                try:
+                    _r, writable, _x = select.select([], [self.connection], [], 0.05)
+                except (OSError, ValueError):
+                    break
+                if not writable:
+                    skipped += 1
+                    time.sleep(0.002)
+                    continue
+                try:
+                    with write_lock:
+                        self.wfile.write(ws_frame(body))
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError,
+                        ConnectionAbortedError, OSError):
+                    break
                 last_etag = etag
-                with write_lock:
-                    self.wfile.write(ws_frame(body))
-                    self.wfile.flush()
+                last_sent = time.monotonic()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
         finally:
+            if skipped:
+                AUDIT.record(self._client_ip(), "mirror_ws", True,
+                             f"dropped {skipped} frames to a slow client")
             closed.set()
 
     # -- desktop window -----------------------------------------------------

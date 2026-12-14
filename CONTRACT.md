@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.27
+# Phonemote HTTP API — v1.28
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -83,7 +83,7 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.27"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.28"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -140,7 +140,7 @@ the phone polls every 5 s, so the cache is invisible to users. Add `?fresh=1` to
 force a recomputation right after an action.
 ```json
 {
-  "ok": true, "version": "1.27",
+  "ok": true, "version": "1.28",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -182,8 +182,8 @@ answered.
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.27", "latest": "1.27.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.27.0",
+  "ok": true, "enabled": true, "current": "1.28", "latest": "1.28.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.28.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }
@@ -298,7 +298,7 @@ JSON body `{"action": "<name>", ...params}`. Responses:
   reports `editable` + `password` so the phone opens a keyboard that types
   keystrokes. Placeholder text is never written to a field.
 
-## GET /api/stream?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] → image/jpeg or image/png
+## GET /api/stream?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png][&fps=N] → image/jpeg or image/png
 
 A single screen frame, meant for the phone to request in a loop and see the PC
 "live" in the Mirror tab. It is not a continuous stream: the client decides the
@@ -312,11 +312,16 @@ piles up.
 - `quality` (30..95, default `stream_quality` in the config = 70): JPEG only.
 - `format` (default `auto`): `auto` uses JPEG when Pillow is available and the
   built-in PNG otherwise; `jpeg` forces JPEG (400 without Pillow); `png` forces PNG.
+- `fps` (1..60, default `stream_fps` in the config = 30): the ceiling this
+  connection needs; the client uses it to trade frame rate for bandwidth on a
+  slow link (mobile data, Tailscale). The producer may run faster because
+  other clients share it.
 - If the machine is not Windows or the capture fails → 500 `{"ok": false, ...}`.
   Never a traceback to the client.
 - Headers: `Content-Type: image/jpeg` or `image/png`, `Cache-Control: no-store`,
   `X-Monitors: n`, `X-Frame: WxH` (real frame size), `X-Capture-Time: ms` (how long
-  the server took) and `ETag` (hash of the frame).
+  the server took), `X-Frame-Bytes: n` (encoded JPEG/PNG size, for the client's
+  adaptive controller) and `ETag` (hash of the frame).
 - Since 1.18 the screen is grabbed by a background producer (`stream_producer`,
   default `true`) at up to `stream_fps` frames per second (default 30), one
   producer per (monitor, width, quality, format) combination; a request just hands
@@ -337,6 +342,9 @@ piles up.
 - Measured on this machine (1920x1080 monitor → 1280x720 JPEG q70): capture + JPEG
   ≈ 30 ms per frame, ≈ 90 KB; with the producer the client loop costs ≈ 13 ms
   (fetch, decode, paint) and the mirror reaches ≈ 20-30 fps, limited by the capture.
+  Since 1.28 the phone paints on a `<canvas>` from `createImageBitmap` (decode off
+  the main thread), the HTTP fallback has no fixed poll delay and the adaptive
+  controller also lowers `fps` and `width` when the link cannot keep up.
   The UI shows painted frames per second ("Idle" when nothing changes).
 - This request bypasses the general rate limit; it uses
   `stream_requests_per_minute` (3600 by default).
@@ -344,7 +352,7 @@ piles up.
   WebSocket, no per-frame request headers and no 304 round trip. `/api/stream`
   remains as the fallback when WebSockets cannot be used.
 
-## GET /api/mirror/ws?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png] → WebSocket
+## GET /api/mirror/ws?t=TOKEN[&monitor=N][&width=PX][&quality=Q][&format=jpeg|png][&fps=N] → WebSocket
 
 A continuous Mirror stream over one WebSocket (RFC 6455, server side implemented
 with the standard library).
@@ -357,10 +365,14 @@ with the standard library).
 - Each message is one binary frame: the JPEG (or PNG) bytes of the screen. Only
   frames whose content changed are sent (same hash as the `ETag`), so a still
   desktop costs no bandwidth; the client keeps painting the last frame.
-- The server pushes at up to `stream_fps` frames per second (default 30) as soon
-  as the background producer has a newer frame. The connection ends on close,
-  ping/pong is answered, and broken connections are cleaned up automatically;
-  the producers stop by themselves 5 s after the last client goes away.
+- The server pushes at up to `stream_fps` frames per second (default 30, or the
+  `fps` query parameter for this connection) as soon as the background producer
+  has a newer frame. When the socket is not writable right now (a slow phone or
+  link: mobile data, Tailscale) the frame is dropped instead of queued, so the
+  stream never drifts behind the screen; the client always paints the newest
+  frame it received. The connection ends on close, ping/pong is answered, and
+  broken connections are cleaned up automatically; the producers stop by
+  themselves 5 s after the last client goes away.
 - The per-connection frame budget uses `stream_requests_per_minute`.
 ## GET /api/screenshot?t=TOKEN[&monitor=N][&width=PX] → image/png
 
