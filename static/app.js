@@ -57,18 +57,18 @@ let wakeLock = null;       // current Screen Wake Lock, if any
 // Mirror (live PC screen).
 const MIRROR_MONITOR_KEY = 'mando_mirror_monitor';
 const MIRROR_HELP_KEY = 'mando_mirror_help';
-const STREAM_WIDTH_HIGH = 1280;   // best frame width
-const STREAM_WIDTH_LOW = 960;     // reduced frame if the phone cannot keep up
-const STREAM_QUALITY_HIGH = 85;   // best JPEG quality of the adaptive range
-const STREAM_QUALITY_LOW = 50;    // worst JPEG quality of the adaptive range
-const QUALITY_STEP = 5;           // quality moves by ±5
-const ADAPT_WINDOW = 20;          // painted intervals averaged to decide
-const ADAPT_MIN_MS = 33;          // faster than this: there is headroom (~30 fps)
-const ADAPT_MAX_MS = 45;          // slower than this: lower the quality (~22 fps)
-const ADAPT_COOLDOWN_MS = 2000;   // at most one change every 2 s
+const STREAM_FPS_MAX = 60;        // frames per second asked to the server
+const STREAM_FPS_FLOOR = 15;      // lowest fps requested when the phone is slow
+const STREAM_QUALITY_FLOOR = 45;  // lowest JPEG quality the controller may pick
+const STREAM_QUALITY_CEILING = 80; // highest quality once the phone keeps up
+const STREAM_WIDTH_FLOOR = 640;   // narrowest frame ever requested
+const ADAPT_WINDOW = 20;          // recent intervals kept for the average
+const ADAPT_FPS_LOW = 18;         // below this painted fps: step down
+const ADAPT_FPS_HIGH = 27;        // at or above this painted fps: step back up
+const ADAPT_COOLDOWN_MS = 3000;   // at most one controller change every 3 s
+const HTTP_304_DELAY_MS = 20;     // breath after "not modified" in the HTTP loop
 const WS_RETRY_DELAYS = [500, 1000, 2000, 5000]; // reconnection backoff
 const WS_FALLBACK_FAILURES = 2;   // after this many failed attempts, use HTTP
-const HTTP_POLL_MS = 120;         // pacing of the HTTP fallback loop (~8 fps)
 const PINCH_THRESHOLD = 12;       // px distance change to count as a pinch
 const MAX_MIRROR_SCALE = 4;       // maximum inspection zoom
 const TAP_MAX_MS = 350;           // a press shorter than this can be a tap
@@ -163,6 +163,7 @@ const mirror = {
   monitorChosen: false,      // the user picked a monitor (chip or stored preference)
   width: effectiveMirrorWidth(),
   quality: settings.mirrorQuality,
+  fps: STREAM_FPS_MAX,       // fps asked to the server (lowered by the adaptive controller)
   cycles: [],                // recent cycle times (ms)
   lastCycle: 0,
   etag: '',                  // ETag of the last frame (304 = nothing changed)
@@ -181,8 +182,15 @@ const mirror = {
   latestBlob: null,          // newest frame received while painting (older ones are dropped)
   paintedTotal: 0,           // frames painted since the loop started
   lastFrameAt: 0,            // timestamp of the last painted frame
-  intervals: [],             // painted frame intervals (adaptive quality)
-  lastAdaptAt: 0,            // last quality/width change (2 s cooldown)
+  intervals: [],             // painted frame intervals (shown in the title)
+  lastAdaptAt: 0,            // last quality/width/fps change (3 s cooldown)
+  // Painter: one canvas with createImageBitmap (fallback: one <img>).
+  canvasMode: false,         // true when createImageBitmap exists
+  canvasContext: null,       // cached 2D context of #mirror-canvas
+  frameWidth: 0,             // natural size of the last painted frame
+  frameHeight: 0,
+  bytesReceived: 0,          // JPEG bytes received since the loop started
+  statsStartAt: 0,           // when bytesReceived started counting
   // One-finger gestures.
   pointers: new Map(),
   gesture: null,             // pending | move | drag | pinch | ignore
@@ -391,7 +399,7 @@ function init() {
   el.viewMirror = $('#view-mirror');
   el.mirrorFrame = $('#mirror-frame');
   el.mirrorImage = $('#mirror-image');
-  el.mirrorImageBuffer = $('#mirror-image-buffer');
+  el.mirrorCanvas = $('#mirror-canvas');
   el.mirrorImages = $('#mirror-images');
   el.mirrorOverlay = $('#mirror-overlay');
   el.mirrorNotice = $('#mirror-notice');
@@ -487,6 +495,14 @@ function init() {
   initUpdateCard();
 
   setTab('power');
+
+  // The desktop window's footer links open a tab directly (?tab=settings).
+  const tabAliases = { remote: 'screen' };
+  let wantedTab = (new URL(window.location.href).searchParams.get('tab') || '').trim();
+  wantedTab = tabAliases[wantedTab] || wantedTab;
+  if (wantedTab && el.tabs.some((button) => button.dataset.tab === wantedTab)) {
+    setTab(wantedTab);
+  }
 
   // Token from the magic link (?t=...), from storage or the access screen.
   const urlToken = tokenFromUrl();
@@ -2204,9 +2220,6 @@ function onOrientation(event) {
 /* ---------- Mirror: live PC screen ---------- */
 
 function initMirror() {
-  // Active image of the double buffer.
-  mirror.activeImage = el.mirrorImage;
-
   // Monitor remembered between visits.
   const stored = Number(readPreference(MIRROR_MONITOR_KEY));
   if (Number.isFinite(stored) && stored >= 1) {
@@ -2365,7 +2378,7 @@ function forcedHttpTransport() {
 
 function streamQuery() {
   return 'monitor=' + mirror.monitor + '&width=' + mirror.width +
-    '&quality=' + mirror.quality;
+    '&quality=' + mirror.quality + '&fps=' + mirror.fps;
 }
 
 function startStream() {
@@ -2384,6 +2397,13 @@ function startStream() {
   mirror.latestBlob = null;
   mirror.wsAttempts = 0;
   mirror.etag = '';
+  // The canvas painter is the fast path; a missing createImageBitmap keeps the
+  // old single-image fallback (el.mirrorImages gets the --img class there).
+  mirror.canvasMode = typeof window.createImageBitmap === 'function';
+  mirror.frameWidth = 0;
+  mirror.frameHeight = 0;
+  mirror.bytesReceived = 0;
+  mirror.statsStartAt = performance.now();
   showMirrorNotice('Connecting to the screen…');
   updateFps(0);
   if (typeof window.WebSocket === 'function' && !forcedHttpTransport()) {
@@ -2547,6 +2567,7 @@ function handleSocketFrame(blob) {
   if (!blob || !blob.size) {
     return;
   }
+  mirror.bytesReceived += blob.size;
   if (mirror.painting) {
     mirror.latestBlob = blob;
     return;
@@ -2564,12 +2585,13 @@ function paintSocketBlob(blob) {
     const now = performance.now();
     const cycle = mirror.lastFrameAt ? now - mirror.lastFrameAt : 0;
     if (cycle) {
-      applyAdaptiveInterval(cycle);
+      recordInterval(cycle);
     }
     mirror.lastFrameAt = now;
     mirror.paintedTotal += 1;
     hideMirrorNotice();
     updateFps(cycle);
+    evaluateAdaptiveStream(now);
     const pending = mirror.latestBlob;
     mirror.latestBlob = null;
     if (pending && mirror.active) {
@@ -2596,7 +2618,8 @@ async function requestFrame() {
   const start = performance.now();
   try {
     const query = '/api/stream?monitor=' + mirror.monitor +
-      '&width=' + mirror.width + '&quality=' + mirror.quality + '&_=' + Date.now();
+      '&width=' + mirror.width + '&quality=' + mirror.quality +
+      '&fps=' + mirror.fps + '&_=' + Date.now();
     const headers = { 'X-Token': token };
     if (mirror.etag) {
       // If the screen did not change, the server answers 304 and sends no image.
@@ -2621,7 +2644,8 @@ async function requestFrame() {
       hideMirrorNotice();
       updateFps(performance.now() - start);
       if (mirror.active) {
-        mirror.timer = setTimeout(requestFrame, HTTP_POLL_MS);
+        // Nothing changed: wait a breath and ask again (no 120 ms floor).
+        mirror.timer = setTimeout(requestFrame, HTTP_304_DELAY_MS);
       }
       return;
     }
@@ -2636,6 +2660,7 @@ async function requestFrame() {
     if (!blob.size) {
       throw new Error('empty frame');
     }
+    mirror.bytesReceived += blob.size;
     await paintFrame(blob);
     if (!mirror.active) {
       return;
@@ -2653,19 +2678,20 @@ async function requestFrame() {
       const interval = mirror.lastFrameAt ? now - mirror.lastFrameAt : 0;
       mirror.lastFrameAt = now;
       if (interval) {
-        applyAdaptiveInterval(interval);
+        recordInterval(interval);
       }
     } else {
       // HTTP polling: the useful latency is the request+paint cycle, not the poll gap.
-      applyAdaptiveInterval(cycle);
+      recordInterval(cycle);
     }
     mirror.paintedTotal += 1;
     hideMirrorNotice();
     updateFps(cycle);
+    evaluateAdaptiveStream(now);
     if (mirror.active) {
-      // Pace the fallback polling so an unchanged screen cannot spin the loop.
-      const wait = Math.max(0, HTTP_POLL_MS - (performance.now() - start));
-      mirror.timer = setTimeout(requestFrame, wait);
+      // No artificial pause: ask for the next frame right away. The server
+      // answers 304 when the screen has not changed, and that costs ~20 ms.
+      mirror.timer = setTimeout(requestFrame, 0);
     }
   } catch (error) {
     if (error && error.name === 'AbortError') {
@@ -2683,16 +2709,73 @@ async function requestFrame() {
   }
 }
 
-/* Paints a frame on the hidden image and shows it once it is ready: that way
-   the white gap between frames is never visible (double buffer). */
+/* Paints one frame. Fast path: the JPEG is decoded off the main thread with
+   createImageBitmap and drawn on one canvas (no DOM swap, no img load event).
+   Fallback: the old single-image path when createImageBitmap is missing. */
 function paintFrame(blob) {
+  if (!mirror.canvasMode) {
+    return paintImageFrame(blob);
+  }
+  return createImageBitmap(blob).then((bitmap) => {
+    drawFrameBitmap(bitmap);
+    if (typeof bitmap.close === 'function') {
+      bitmap.close();
+    }
+    notePaintedFrame();
+    el.mirrorOverlay.classList.add('hidden');
+    // One animation frame of slack lets the compositor show the new pixels
+    // before the next decode starts.
+    return new Promise((resolve) => window.requestAnimationFrame(resolve));
+  }).catch(() => {
+    // A corrupt frame is simply skipped; the next one replaces it.
+    return false;
+  });
+}
+
+/* Draws the decoded frame letterboxed on #mirror-canvas. The backing store
+   keeps CSS pixels × DPR so the image is crisp and the interaction rectangle
+   (drawnRect) stays trivially mappable. */
+function drawFrameBitmap(bitmap) {
+  const layer = el.mirrorImages;
+  const canvas = el.mirrorCanvas;
+  const width = layer.clientWidth || 1;
+  const height = layer.clientHeight || 1;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const backingWidth = Math.max(1, Math.round(width * dpr));
+  const backingHeight = Math.max(1, Math.round(height * dpr));
+  if (canvas.width !== backingWidth || canvas.height !== backingHeight) {
+    canvas.width = backingWidth;
+    canvas.height = backingHeight;
+  }
+  if (!mirror.canvasContext) {
+    mirror.canvasContext = canvas.getContext('2d', { alpha: false });
+  }
+  const ctx = mirror.canvasContext;
+  if (!ctx) {
+    // No 2D context: fall back to the image painter on the next frame.
+    mirror.canvasMode = false;
+    return;
+  }
+  mirror.frameWidth = bitmap.width;
+  mirror.frameHeight = bitmap.height;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+  const scale = Math.min(width / bitmap.width, height / bitmap.height);
+  const drawWidth = bitmap.width * scale;
+  const drawHeight = bitmap.height * scale;
+  ctx.drawImage(bitmap, (width - drawWidth) / 2, (height - drawHeight) / 2,
+    drawWidth, drawHeight);
+}
+
+/* Old painter, kept only for browsers without createImageBitmap: decode the
+   JPEG in one <img> and reveal it once the load event fired. */
+function paintImageFrame(blob) {
   return new Promise((resolve) => {
+    const image = el.mirrorImage;
     const url = URL.createObjectURL(blob);
     const previous = mirror.currentUrl;
-    const active = mirror.activeImage || el.mirrorImage;
-    const image = active === el.mirrorImage ? el.mirrorImageBuffer : el.mirrorImage;
     let finished = false;
-
     const finish = () => {
       if (finished) {
         return;
@@ -2700,11 +2783,10 @@ function paintFrame(blob) {
       finished = true;
       image.removeEventListener('load', finish);
       image.removeEventListener('error', finish);
-      // Buffer swap: the new image covers the previous one.
       if (image.naturalWidth > 0) {
-        active.classList.add('mirror-image--hidden');
-        image.classList.remove('mirror-image--hidden');
-        mirror.activeImage = image;
+        mirror.frameWidth = image.naturalWidth;
+        mirror.frameHeight = image.naturalHeight;
+        el.mirrorImages.classList.add('mirror-images--img');
         notePaintedFrame();
       }
       mirror.currentUrl = url;
@@ -2713,13 +2795,11 @@ function paintFrame(blob) {
         setTimeout(() => URL.revokeObjectURL(previous), 1500);
       }
       el.mirrorOverlay.classList.add('hidden');
-      // The double buffer already covers the gap: waiting for the next screen
-      // refresh (not two) is enough to keep it smooth.
       window.requestAnimationFrame(resolve);
     };
-
     image.addEventListener('load', finish);
     image.addEventListener('error', finish);
+    mirror.canvasMode = false;
     image.src = url;
     // If the browser has it cached, the load event may not fire.
     if (image.complete && image.naturalWidth > 0) {
@@ -2728,55 +2808,67 @@ function paintFrame(blob) {
   });
 }
 
-/* Adaptive quality (HTTP and WebSocket alike): quality moves ±5 inside
-   50…85 when the rolling average of 20 painted intervals leaves 33–45 ms;
-   the width also shrinks to 960 when the phone is chronically slow and goes
-   back to the setting when there is headroom. One change every 2 s. */
-function applyAdaptiveInterval(interval) {
+/* Keeps the last intervals so the title can show a meaningful average. */
+function recordInterval(interval) {
   mirror.intervals.push(interval);
   if (mirror.intervals.length > ADAPT_WINDOW) {
     mirror.intervals.shift();
   }
-  const now = performance.now();
+}
+
+/* Adaptive controller, evaluated every 3 s over the painted fps:
+   - below 18 fps: quality -10 (floor 45), then width ×0.8 (16-aligned, floor
+     640), then the requested fps 20 (floor 15);
+   - at 27 fps or more: quality +5 (ceiling 80), then width ×1.25 up to the
+     setting, then fps back to 30.
+   Only one change per 3 s, and the stream reopens only if the query changed. */
+function evaluateAdaptiveStream(now) {
   if (now - mirror.lastAdaptAt < ADAPT_COOLDOWN_MS) {
     return;
   }
-  if (mirror.intervals.length < ADAPT_WINDOW) {
+  const fps = paintedFps(ADAPT_COOLDOWN_MS);
+  // A still screen paints nothing: that is not "slow", so do not react.
+  if (fps <= 0 || mirror.paintedTotal < 4) {
     return;
   }
-  const average = mirror.intervals.reduce((sum, value) => sum + value, 0) /
-    mirror.intervals.length;
-  let changed = false;
+  const targetWidth = effectiveMirrorWidth();
+  let quality = mirror.quality;
+  let width = mirror.width;
+  let wantedFps = mirror.fps;
 
-  if (average > ADAPT_MAX_MS && mirror.quality > STREAM_QUALITY_LOW) {
-    mirror.quality = Math.max(STREAM_QUALITY_LOW, mirror.quality - QUALITY_STEP);
-    changed = true;
-  } else if (average < ADAPT_MIN_MS && mirror.quality < STREAM_QUALITY_HIGH) {
-    mirror.quality = Math.min(STREAM_QUALITY_HIGH, mirror.quality + QUALITY_STEP);
-    changed = true;
+  if (fps < ADAPT_FPS_LOW) {
+    if (quality > STREAM_QUALITY_FLOOR) {
+      quality = Math.max(STREAM_QUALITY_FLOOR, quality - 10);
+    } else if (width > STREAM_WIDTH_FLOOR) {
+      width = alignWidth(Math.max(STREAM_WIDTH_FLOOR, Math.floor(width * 0.8)));
+    } else if (wantedFps > STREAM_FPS_FLOOR) {
+      wantedFps = Math.max(STREAM_FPS_FLOOR, Math.min(20, wantedFps - 5));
+    }
+  } else if (fps >= ADAPT_FPS_HIGH) {
+    if (quality < STREAM_QUALITY_CEILING) {
+      quality = Math.min(STREAM_QUALITY_CEILING, quality + 5);
+    } else if (width < targetWidth) {
+      width = alignWidth(Math.min(targetWidth, Math.ceil(width * 1.25)));
+    } else if (wantedFps < STREAM_FPS_MAX) {
+      wantedFps = STREAM_FPS_MAX;
+    }
   }
 
-  const fps = paintedFps();
-  const wantedWidth = effectiveMirrorWidth();
-  if (fps > 0 && fps < 8 && mirror.width > STREAM_WIDTH_LOW) {
-    mirror.width = STREAM_WIDTH_LOW;
-    changed = true;
-  } else if (
-    mirror.width < wantedWidth &&
-    average < ADAPT_MIN_MS &&
-    fps >= 12
-  ) {
-    mirror.width = wantedWidth;
-    changed = true;
-  }
-
-  if (!changed) {
+  if (quality === mirror.quality && width === mirror.width && wantedFps === mirror.fps) {
     return;
   }
+  mirror.quality = quality;
+  mirror.width = width;
+  mirror.fps = wantedFps;
   mirror.lastAdaptAt = now;
   mirror.intervals = [];
   // The query parameters are fixed per connection: reopen with the new ones.
   restartStream();
+}
+
+/* Rounds a frame width to a multiple of 16 (JPEG encoders and the server like it). */
+function alignWidth(value) {
+  return Math.max(STREAM_WIDTH_FLOOR, Math.round(value / 16) * 16);
 }
 
 /* Notes a frame that was really painted (304 answers paint nothing). */
@@ -2788,13 +2880,23 @@ function notePaintedFrame() {
   }
 }
 
-function paintedFps() {
+/* Painted frames per second measured from the intervals between the last
+   paints (windowMs looks back that far, default 1.2 s). */
+function paintedFps(windowMs) {
+  const windowSize = windowMs || 1200;
   const now = performance.now();
-  const recent = mirror.paints.filter((time) => now - time <= 1200);
-  return Math.round(recent.length / 1.2);
+  const recent = mirror.paints.filter((time) => now - time <= windowSize);
+  if (recent.length < 2) {
+    return 0;
+  }
+  const span = (recent[recent.length - 1] - recent[0]) / 1000;
+  if (span <= 0) {
+    return 0;
+  }
+  return Math.round((recent.length - 1) / span);
 }
 
-function updateFps(cycle) {
+function updateFps() {
   el.mirrorFps.dataset.transport = mirror.transport || '';
   if (!mirror.active) {
     el.mirrorFps.textContent = 'Paused';
@@ -2811,12 +2913,15 @@ function updateFps(cycle) {
   const average = samples.length
     ? samples.reduce((sum, value) => sum + value, 0) / samples.length
     : 0;
+  const seconds = Math.max(0.001, (performance.now() - mirror.statsStartAt) / 1000);
+  const kilobytesPerSecond = Math.round(mirror.bytesReceived / seconds / 1024);
   const transport = mirror.transport === 'ws' ? 'WebSocket' : 'HTTP';
-  el.mirrorFps.textContent = (fps ? fps + ' fps' : 'Idle') + ' · ' + mirror.width + 'px';
-  el.mirrorFps.title = transport + ' · ' + (fps
-    ? 'painted frames per second'
-    : 'the screen is not changing') + (average
+  el.mirrorFps.textContent = (fps ? fps + ' fps' : 'Idle') + ' · ' +
+    mirror.width + 'px · q' + mirror.quality;
+  el.mirrorFps.title = transport + (average
     ? ' · average ' + Math.round(average) + ' ms'
+    : '') + (kilobytesPerSecond
+    ? ' · ' + kilobytesPerSecond + ' KB/s'
     : '');
 }
 
@@ -2942,9 +3047,26 @@ function onMirrorHelpKeydown(event) {
 
 /* ----- Coordinates: from the phone screen to the drawn image ----- */
 
-/* Real rectangle the image occupies (respects object-fit:contain letterboxing). */
+/* Real rectangle the frame occupies (respects object-fit:contain letterboxing). */
 function drawnRect() {
-  const image = mirror.activeImage || el.mirrorImage;
+  if (mirror.canvasMode) {
+    const rect = el.mirrorCanvas.getBoundingClientRect();
+    const naturalW = mirror.frameWidth;
+    const naturalH = mirror.frameHeight;
+    if (!naturalW || !naturalH || !rect.width || !rect.height) {
+      return { x: rect.left, y: rect.top, width: rect.width || 1, height: rect.height || 1 };
+    }
+    const scale = Math.min(rect.width / naturalW, rect.height / naturalH);
+    const width = naturalW * scale;
+    const height = naturalH * scale;
+    return {
+      x: rect.left + (rect.width - width) / 2,
+      y: rect.top + (rect.height - height) / 2,
+      width: width || 1,
+      height: height || 1
+    };
+  }
+  const image = el.mirrorImage;
   const rect = image.getBoundingClientRect();
   const naturalW = image.naturalWidth;
   const naturalH = image.naturalHeight;

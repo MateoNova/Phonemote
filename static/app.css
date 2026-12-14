@@ -1312,6 +1312,7 @@ code {
   will-change: transform;
 }
 
+/* Canvas mode: one canvas is painted per frame (off-main-thread decode). */
 .mirror-image {
   position: absolute;
   inset: 0;
@@ -1319,12 +1320,24 @@ code {
   height: 100%;
   object-fit: contain;
   pointer-events: none;
-  opacity: 1;
 }
 
-/* Second buffer: always on top of the first. */
-.mirror-image--hidden {
+.mirror-canvas {
+  background: #000;
+}
+
+/* Fallback image: only shown when createImageBitmap is unavailable. */
+#mirror-image {
   opacity: 0;
+}
+
+/* Fallback mode: hide the canvas and show the image instead. */
+.mirror-images--img .mirror-canvas {
+  display: none;
+}
+
+.mirror-images--img #mirror-image {
+  opacity: 1;
 }
 
 .mirror-overlay {

@@ -478,11 +478,13 @@
 
         <div id="mirror-frame" class="mirror-frame" role="application"
              aria-label="PC screen mirror: tap to click, press and hold to drag, pinch with two fingers to zoom">
+          <!-- One canvas paints every frame (decoded off the main thread with
+               createImageBitmap + drawImage). The hidden <img> is only the
+               fallback for browsers without createImageBitmap. -->
           <div id="mirror-images" class="mirror-images">
+            <canvas id="mirror-canvas" class="mirror-image mirror-canvas" aria-hidden="true"></canvas>
             <img id="mirror-image" class="mirror-image" alt="Live PC screen"
                  draggable="false" decoding="sync">
-            <img id="mirror-image-buffer" class="mirror-image mirror-image--hidden" alt=""
-                 aria-hidden="true" draggable="false" decoding="sync">
           </div>
           <div id="mirror-overlay" class="mirror-overlay">
             <p id="mirror-notice" class="mirror-notice" role="status" aria-live="polite">Connecting to the screen…</p>
