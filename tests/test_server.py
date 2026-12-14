@@ -48,9 +48,10 @@ def base_config(**changes) -> dict:
 class RunningServer:
     """Start the real server on a background thread, on a free port."""
 
-    def __init__(self, **changes) -> None:
+    def __init__(self, config_path: Path | None = None, **changes) -> None:
         self.cfg = base_config(**changes)
-        self.srv = server.create_server(self.cfg, "127.0.0.1", 0)
+        self.srv = server.create_server(self.cfg, "127.0.0.1", 0,
+                                        config_path=config_path or server.CONFIG_PATH)
         self.port = self.srv.server_address[1]
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.thread.start()
@@ -804,6 +805,105 @@ class TestStreamImage(unittest.TestCase):
         finally:
             if previous is not None:
                 os.environ["MANDO_DRY_RUN"] = previous
+
+
+class TestAwayMode(unittest.TestCase):
+    """v1.27: away mode decides whether non-LAN clients are served."""
+
+    def test_lan_addresses(self):
+        self.assertTrue(server.is_lan_address("127.0.0.1"))
+        self.assertTrue(server.is_lan_address("::1"))
+        self.assertTrue(server.is_lan_address("192.168.1.34"))
+        self.assertTrue(server.is_lan_address("10.0.0.5"))
+        self.assertTrue(server.is_lan_address("172.20.3.4"))
+        self.assertTrue(server.is_lan_address("::ffff:192.168.0.2"))
+
+    def test_remote_addresses(self):
+        self.assertFalse(server.is_lan_address("8.8.8.8"))
+        self.assertFalse(server.is_lan_address("100.64.1.2"))  # Tailscale
+        self.assertFalse(server.is_lan_address("not-an-ip"))
+
+    def test_away_info_uses_config_url(self):
+        cfg = {"token": "abc", "away_mode": True,
+               "away_url": "https://example.trycloudflare.com"}
+        info = server.away_info(cfg, 8765)
+        self.assertTrue(info["enabled"])
+        self.assertEqual(info["source"], "config")
+        self.assertEqual(info["url"],
+                         "https://example.trycloudflare.com?t=abc")
+
+    def test_away_info_keeps_a_token_already_in_the_url(self):
+        cfg = {"token": "abc", "away_mode": True,
+               "away_url": "https://example.test/?t=abc&x=1"}
+        info = server.away_info(cfg, 8765)
+        self.assertEqual(info["url"], "https://example.test/?t=abc&x=1")
+
+    def test_away_info_without_link(self):
+        with mock.patch.object(server, "tailscale_info", return_value=None):
+            info = server.away_info({"token": "abc", "away_url": ""}, 8765)
+        self.assertEqual(info["url"], "")
+        self.assertEqual(info["source"], "none")
+        self.assertFalse(info["enabled"])
+
+    def test_away_info_from_tailscale(self):
+        fake = {"ip": "100.101.102.103", "dns_name": "pc.tailnet.ts.net",
+                "online": True}
+        with mock.patch.object(server, "tailscale_info", return_value=fake):
+            info = server.away_info({"token": "abc", "away_url": ""}, 8765)
+        self.assertEqual(info["source"], "tailscale")
+        self.assertEqual(info["url"], "http://100.101.102.103:8765/?t=abc")
+        self.assertEqual(info["tailscale"], fake)
+
+    def test_set_away_persists_and_shows_in_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"token": TOKEN, "away_mode": False}),
+                            encoding="utf-8")
+            running = RunningServer(config_path=path)
+            try:
+                _status, data = running.get_json("/api/status")
+                self.assertFalse(data["away"]["enabled"])
+                state = running.srv.set_away(True, "https://away.example")
+                self.assertTrue(state["enabled"])
+                self.assertEqual(state["source"], "config")
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                self.assertTrue(saved["away_mode"])
+                self.assertEqual(saved["away_url"], "https://away.example")
+                running.srv.invalidate_status()
+                _status, data = running.get_json("/api/status")
+                self.assertTrue(data["away"]["enabled"])
+                self.assertEqual(data["away"]["url"],
+                                 "https://away.example?t=" + TOKEN)
+            finally:
+                running.stop()
+
+    def test_away_mode_off_refuses_remote_clients(self):
+        running = RunningServer(away_mode=False)
+        try:
+            with mock.patch.object(server, "is_lan_address",
+                                   return_value=False):
+                status, data = running.get_json("/api/status")
+                self.assertEqual(status, 403)
+                self.assertIn("away mode is off", data["error"])
+                self.assertEqual(data["code"], 403)
+                health, _content, _mime = running.request(
+                    "GET", "/api/health", token=None)
+                self.assertEqual(health, 200)
+        finally:
+            running.stop()
+
+    def test_away_mode_on_serves_remote_clients(self):
+        running = RunningServer(away_mode=True,
+                                away_url="https://away.example")
+        try:
+            with mock.patch.object(server, "is_lan_address",
+                                   return_value=False):
+                status, data = running.get_json("/api/status")
+            self.assertEqual(status, 200)
+            self.assertTrue(data["away"]["enabled"])
+            self.assertEqual(data["away"]["source"], "config")
+        finally:
+            running.stop()
 
 
 if __name__ == "__main__":

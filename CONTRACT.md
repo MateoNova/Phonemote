@@ -1,4 +1,4 @@
-# Phonemote HTTP API — v1.26
+# Phonemote HTTP API — v1.27
 
 Project: `phonemote/` (Windows). Python 3.12 standard library only — the server must
 start with `py -3.12 server.py` without any `pip install`.
@@ -36,6 +36,14 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
   the bottom-right corner when a newer release is detected while the app runs, and
   a "Check for updates" link that shows "You're up to date (vX.Y.Z)" after a manual
   check. Clicking the banner or the toast opens the release page in the browser.
+- Away mode (config `away_mode`, default `false`): the window shows an "AWAY
+  MODE" card with the away link and its QR code, a Copy button and a toggle that
+  saves `away_mode`/`away_url` in `config.json`. While away mode is off, clients
+  whose address is not loopback/RFC1918 are refused with `403` before any token
+  check (LAN clients are unaffected). The away link comes from `away_url` when
+  set; otherwise, when the Tailscale CLI is installed, it is
+  `http://<tailnet-ip>:<port>/?t=TOKEN` (traffic then travels inside WireGuard).
+  See `docs/REMOTE-ACCESS.md` for the recommended Tunnel setup.
 - Auto keyboard (config `auto_keyboard`, default `true`): after a left click the
   server also reports what the focused control contains so the phone can open
   its keyboard prefilled with the text already on the PC. This uses Windows UI
@@ -65,11 +73,17 @@ CPU, fewer frames per second). Pillow is never required to run Phonemote.
 - `public_url` (config, optional): link encoded in the QR code when the phone comes
   through a tunnel (for example `https://my-pc.tailnet.ts.net/?t=TOKEN`). Empty
   means `http://LAN_IP:PORT/?t=TOKEN`. The `MANDO_PUBLIC_URL` env var overrides it.
+- `away_mode` (config, default `false`) and `away_url` (config, optional): the
+  same-network / away-mode switch. `MANDO_AWAY_MODE` and `MANDO_AWAY_URL`
+  override them. When `away_mode` is false, requests from outside the local
+  network are answered with
+  `403 {"ok": false, "error": "away mode is off: ...", "code": 403}` and are not
+  served at all, with or without a token. `GET /api/health` stays reachable.
 - `GET /api/*` and `POST /api/*`: token via the `X-Token` header or the `?t=TOKEN`
   query parameter, compared in constant time (`hmac.compare_digest`).
 - Without a valid token: HTTP 401 with
   `{"ok": false, "error": "invalid token", "code": 401}`.
-- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.26"}`)
+- No-auth exceptions: `GET /api/health` (returns `{"ok": true, "version": "1.27"}`)
   and the static files.
 - The web UI accepts `http://host:8765/?t=TOKEN` (magic link): it stores the token in
   `localStorage` and cleans the URL.
@@ -100,6 +114,11 @@ The app is a remote control for the whole PC, so treat the token like a password
   trusted tunnel (`tailscale serve`, `cloudflared`) for access outside the
   home network, and keep `safe_mode: true` unless you really need power
   actions. See `docs/SECURITY.md` for the full threat model.
+- Away mode is an explicit opt-in: with `away_mode` false the server refuses
+  every non-LAN client, so a forwarded port or a leftover tunnel exposes an
+  endpoint that answers only `403` (plus the empty `GET /api/health`). Only
+  turn it on behind an encrypted tunnel you control, rotate the token if the
+  link ever leaked (`--rotate-token`) and keep the app updated.
 - `phonemote.exe --rotate-token` (or `py server.py --rotate-token`) writes a
   new token into `config.json` and exits; restart the app to apply it.
 
@@ -121,7 +140,7 @@ the phone polls every 5 s, so the cache is invisible to users. Add `?fresh=1` to
 force a recomputation right after an action.
 ```json
 {
-  "ok": true, "version": "1.26",
+  "ok": true, "version": "1.27",
   "machine": "DESKTOP-ABC", "user": "user",
   "time": "2026-12-13T14:05:00+01:00",
   "uptime_s": 123456,
@@ -140,7 +159,8 @@ force a recomputation right after an action.
               "mouse_up","move_mouse_at","click_at","mouse_down_at","mouse_up_at",
               "key","type_text"],
   "apps": [{"id": "chrome", "name": "Chrome"}],
-  "update_available": false
+  "update_available": false,
+  "away": {"enabled": false, "url": "", "source": "none", "tailscale": null}
 }
 ```
 
@@ -152,12 +172,18 @@ pending state when it launches a shutdown. `update_available` is true when the
 last update check found a newer release than the running server; it is false until
 that check finishes, when updates are disabled, or when GitHub is unreachable.
 
+`away` is the away-mode state: `enabled` mirrors `away_mode` in the config,
+`url` is the link the phone should use away from home (empty when Tailscale is
+not installed and `away_url` is unset), `source` is `"config"`, `"tailscale"` or
+`"none"`, and `tailscale` carries `{"ip", "dns_name", "online"}` when the CLI
+answered.
+
 ## GET /api/update[?t=TOKEN][&force=1] → 200 JSON
 
 ```json
 {
-  "ok": true, "enabled": true, "current": "1.26", "latest": "1.26.0",
-  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.26.0",
+  "ok": true, "enabled": true, "current": "1.27", "latest": "1.27.0",
+  "available": true, "url": "https://github.com/MateoNova/Phonemote/releases/tag/v1.27.0",
   "published_at": "2026-12-13T20:00:00Z", "checked_at": "2026-12-13T21:00:00Z",
   "source": "api", "error": null
 }

@@ -16,6 +16,7 @@ import gzip
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import os
 import secrets
@@ -43,7 +44,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.26"
+VERSION = "1.27"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -284,6 +285,95 @@ def is_loopback(ip: str) -> bool:
     return ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
 
+def is_lan_address(ip: str) -> bool:
+    """True for loopback and same-network addresses (RFC1918 / ULA / link-local).
+
+    Anything else (a public address, or a Tailscale 100.64/10 address) is an
+    away-mode client: it is only served when away mode is switched on.
+    """
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    for candidate in (address, getattr(address, "ipv4_mapped", None)):
+        if candidate is None:
+            continue
+        if candidate.is_loopback:
+            return True
+        if candidate.is_private or candidate.is_link_local:
+            return True
+    return False
+
+
+TAILSCALE_EXE = Path(r"C:\Program Files\Tailscale\tailscale.exe")
+
+_TAILSCALE_CACHE: dict = {"t": 0.0, "value": None, "checked": False}
+
+
+def tailscale_info(force: bool = False) -> dict | None:
+    """Ask the Tailscale CLI for this PC's tailnet address, when installed.
+
+    Tailscale gives the phone an encrypted WireGuard route to the PC without
+    opening any router port: the away link uses the tailnet IP (100.64/10).
+    """
+    if (_TAILSCALE_CACHE["checked"] and not force
+            and time.monotonic() - _TAILSCALE_CACHE["t"] < 30):
+        return _TAILSCALE_CACHE["value"]
+    value = None
+    executable = str(TAILSCALE_EXE) if TAILSCALE_EXE.is_file() else (shutil.which("tailscale") or "")
+    if executable:
+        try:
+            result = run_command([executable, "status", "--json"], timeout=4)
+        except (OSError, subprocess.SubprocessError):
+            result = None
+        if result is not None and result.returncode == 0 and result.stdout.strip():
+            try:
+                payload = json.loads(result.stdout)
+            except json.JSONDecodeError:
+                payload = None
+            self_info = payload.get("Self") if isinstance(payload, dict) else None
+            if isinstance(self_info, dict):
+                ips = [str(ip) for ip in (self_info.get("TailscaleIPs") or [])
+                       if ":" not in str(ip)]
+                if ips:
+                    value = {
+                        "ip": ips[0],
+                        "dns_name": str(self_info.get("DNSName") or "").rstrip("."),
+                        "online": bool(self_info.get("Online", True)),
+                    }
+    _TAILSCALE_CACHE.update(t=time.monotonic(), value=value, checked=True)
+    return value
+
+
+def away_info(cfg: dict, port: int) -> dict:
+    """Describe the away-mode link: configured URL first, then Tailscale."""
+    enabled = bool(cfg.get("away_mode"))
+    token = str(cfg.get("token") or "")
+    configured = str(cfg.get("away_url") or "").strip()
+    if configured:
+        url = configured
+        if "t=" not in url:
+            url += ("&" if "?" in url else "?") + "t=" + token
+        return {"enabled": enabled, "url": url, "source": "config", "tailscale": None}
+    info = tailscale_info()
+    if info and info.get("ip"):
+        return {"enabled": enabled,
+                "url": f"http://{info['ip']}:{port}/?t={token}",
+                "source": "tailscale",
+                "tailscale": info}
+    return {"enabled": enabled, "url": "", "source": "none", "tailscale": None}
+
+
+def write_config(cfg: dict, path: Path = CONFIG_PATH) -> None:
+    """Persist the configuration (used when away mode is toggled)."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8")
+    except OSError as exc:
+        print(f"[warn] could not write {path}: {exc}")
+
+
 def access_url(cfg: dict, port: int) -> str:
     """Link the phone should open: public_url when configured, otherwise the local IP."""
     public = str(cfg.get("public_url") or "").strip()
@@ -335,6 +425,8 @@ def default_config() -> dict:
         "allowed_domains": [],
         "machine_name": "",
         "public_url": "",
+        "away_mode": False,
+        "away_url": "",
         "stream_width": 1280,
         "stream_quality": 70,
         "stream_fps": 30,
@@ -377,10 +469,17 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
         cfg["host"] = os.environ["MANDO_HOST"]
     if os.environ.get("MANDO_PUBLIC_URL"):
         cfg["public_url"] = os.environ["MANDO_PUBLIC_URL"]
+    if os.environ.get("MANDO_AWAY_MODE"):
+        cfg["away_mode"] = os.environ["MANDO_AWAY_MODE"].strip().lower() in (
+            "1", "true", "yes", "on")
+    if os.environ.get("MANDO_AWAY_URL"):
+        cfg["away_url"] = os.environ["MANDO_AWAY_URL"]
 
     cfg.setdefault("apps", [])
     cfg.setdefault("allowed_domains", [])
     cfg.setdefault("public_url", "")
+    cfg.setdefault("away_mode", False)
+    cfg.setdefault("away_url", "")
     cfg.setdefault("shutdown_seconds", 20)
     cfg.setdefault("requests_per_minute", 600)
     cfg.setdefault("stream_width", 1280)
@@ -394,6 +493,7 @@ def load_config(path: Path = CONFIG_PATH) -> dict:
     cfg.setdefault("notify_server", updates.DEFAULT_NOTIFY_SERVER)
     cfg.setdefault("notify_topic", updates.DEFAULT_NOTIFY_TOPIC)
     cfg["safe_mode"] = bool(cfg.get("safe_mode", False))
+    cfg["away_mode"] = bool(cfg.get("away_mode", False))
     return cfg
 
 
@@ -1602,9 +1702,11 @@ class PhonemoteServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, address, handler, cfg: dict) -> None:
+    def __init__(self, address, handler, cfg: dict,
+                 config_path: Path = CONFIG_PATH) -> None:
         super().__init__(address, handler)
         self.cfg = cfg
+        self.config_path = config_path
         self.power = PowerState()
         self.updates = updates.UpdateChecker(
             VERSION,
@@ -1628,6 +1730,9 @@ class PhonemoteServer(ThreadingHTTPServer):
         self._status_cache: dict | None = None
         self._status_time = 0.0
         self._status_lock = threading.Lock()
+        self._away_cache: dict = {}
+        self._away_time = 0.0
+        self._away_lock = threading.Lock()
         self.producers = FrameProducers()
         self.tray_disabled = False
         self.focus_enabled = bool(cfg.get("auto_keyboard", True))
@@ -1734,6 +1839,28 @@ class PhonemoteServer(ThreadingHTTPServer):
     # -- /api/status cached for 2 s -----------------------------------------
     STATUS_TTL = 2.0
 
+    # -- away mode ----------------------------------------------------------
+    def away_state(self, force: bool = False) -> dict:
+        """Current away-mode configuration and the link the phone should use."""
+        with self._away_lock:
+            if (not force and self._away_cache
+                    and time.monotonic() - self._away_time < 5):
+                return self._away_cache
+        state = away_info(self.cfg, self.server_address[1])
+        with self._away_lock:
+            self._away_cache = state
+            self._away_time = time.monotonic()
+        return state
+
+    def set_away(self, enabled: bool, url: str | None = None) -> dict:
+        """Turn away mode on/off and persist it in config.json."""
+        self.cfg["away_mode"] = bool(enabled)
+        if url is not None:
+            self.cfg["away_url"] = str(url).strip()
+        write_config(self.cfg, self.config_path)
+        self.invalidate_status()
+        return self.away_state(force=True)
+
     def status_snapshot(self, force: bool = False) -> dict:
         """The full status, recomputed at most once every two seconds.
 
@@ -1747,6 +1874,7 @@ class PhonemoteServer(ThreadingHTTPServer):
                 return self._status_cache
         self.power.clear_if_expired()
         value = full_status(self.cfg, self.power, self.updates)
+        value["away"] = self.away_state()
         with self._status_lock:
             self._status_cache = value
             self._status_time = time.monotonic()
@@ -1800,6 +1928,22 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
     def _is_local(self) -> bool:
         return is_loopback(self._client_ip())
 
+    def _away_blocked(self, path: str) -> bool:
+        """Refuse clients from outside the LAN while away mode is off."""
+        if path == "/api/health":
+            return False
+        if is_lan_address(self._client_ip()):
+            return False
+        if self.server.cfg.get("away_mode"):
+            return False
+        if path.startswith("/api/"):
+            self._error(403, "away mode is off: this link only works on the "
+                             "local network")
+        else:
+            self._error(403, "away mode is off: open Phonemote on the PC, or "
+                             "turn on Away mode there")
+        return True
+
     def _query(self) -> dict:
         parts = urllib.parse.urlsplit(self.path)
         return {k: v[-1] for k, v in urllib.parse.parse_qs(parts.query).items()}
@@ -1844,6 +1988,8 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         path = self._path()
+        if self._away_blocked(path):
+            return
         if not self._authorized(path):
             return
         if path.startswith("/api/") and path != "/api/stream" and not self.server.allow_request(self._client_ip()):
@@ -2073,6 +2219,8 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
     # -- POST ---------------------------------------------------------------
     def do_POST(self) -> None:
         path = self._path()
+        if self._away_blocked(path):
+            return
         if path == "/api/gui/show":
             self._handle_gui_show()
             return
@@ -2182,11 +2330,13 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 # Startup
 # ---------------------------------------------------------------------------
 
-def create_server(cfg: dict, host: str | None = None, port: int | None = None) -> PhonemoteServer:
+def create_server(cfg: dict, host: str | None = None, port: int | None = None,
+                  config_path: Path = CONFIG_PATH) -> PhonemoteServer:
     return PhonemoteServer(
         (host or str(cfg.get("host", "0.0.0.0")), int(port or cfg.get("port", 8765))),
         PhonemoteHandler,
         cfg,
+        config_path=config_path,
     )
 
 
@@ -2316,7 +2466,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
     try:
-        server = create_server(cfg, args.host, args.port)
+        server = create_server(cfg, args.host, args.port, args.config)
     except OSError as exc:
         if gui is not None:
             # A second launch of the app should just bring back the window.
@@ -2358,6 +2508,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  On this PC:   http://127.0.0.1:{port}/?t={token}")
     print(f"  From phone:   {phone_url}")
     print()
+    away = away_info(cfg, port)
+    if away.get("url"):
+        state = "enabled" if away["enabled"] else "away mode OFF"
+        print(f"  From away:    {away['url']}  ({state})")
     print("  Scan this QR code with your phone (or copy the link above):")
     try:
         print(qr.ascii(phone_url, "M", border=1))

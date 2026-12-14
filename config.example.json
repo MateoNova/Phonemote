@@ -45,6 +45,8 @@
   "allowed_domains": [],
   "machine_name": "",
   "public_url": "",
+  "away_mode": false,
+  "away_url": "",
   "stream_width": 1280,
   "stream_quality": 70,
   "stream_fps": 30,

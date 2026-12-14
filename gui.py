@@ -33,6 +33,7 @@ FONT = "Segoe UI"
 
 WINDOW_WIDTH = 452
 QR_SIZE = 210
+AWAY_QR_SIZE = 150
 
 
 def _local_url(cfg: dict, port: int) -> str:
@@ -82,6 +83,7 @@ class _Window:
         self._start_tray()
         self.root.after(1500, self._poll_updates)
         self.root.after(4000, self._refresh_tray_tooltip)
+        self.root.after(6000, self._poll_away)
         if background:
             root.withdraw()
         else:
@@ -163,8 +165,45 @@ class _Window:
 
         self._label(outer, "Scan this code with your phone, or copy the link.",
                     size=9, color=DIM).pack()
-        self._label(outer, "Both must be on the same Wi-Fi network.",
+        self._label(outer, "Both must be on the same Wi-Fi network, or turn on Away mode.",
                     size=9, color=DIM).pack()
+
+        # -- away mode: reach the PC from another network over a tunnel ------
+        self._away_state: dict = {}
+        self.away_heading = self._label(outer, "AWAY MODE", size=8, bold=True,
+                                        color=DIM)
+        self.away_heading.pack(anchor="w", pady=(12, 0))
+        away_card = _tk_frame(outer, bg=PANEL, highlightbackground=BORDER,
+                              highlightthickness=1)
+        away_card.pack(fill="x", pady=(4, 4))
+        away_inner = self._frame(away_card, padx=10, pady=9)
+        away_inner.pack(fill="x")
+        self.away_status = self._label(away_inner, "", size=9, color=DIM)
+        self.away_status.pack(anchor="w")
+        self.away_hint = self._label(away_inner, "", size=8, color=DIM)
+        self.away_hint.pack(anchor="w", pady=(2, 6))
+        self.away_entry = _tk_entry(away_inner)
+        self.away_entry.configure(font=(FONT, 9), bg=PANEL, fg=FG,
+                                  readonlybackground=PANEL, insertbackground=FG,
+                                  selectbackground=ACCENT,
+                                  selectforeground="#0d1117", relief="flat",
+                                  bd=0, highlightthickness=0)
+        self.away_entry.configure(state="readonly")
+        self.away_entry.pack(fill="x")
+        away_buttons = self._frame(away_inner)
+        away_buttons.pack(fill="x", pady=(8, 0))
+        self.away_toggle = self._button(away_buttons, "Turn away mode on",
+                                        self.toggle_away, accent=True)
+        self.away_toggle.pack(side="left")
+        self.away_copy = self._link(away_buttons, "Copy away link", self.copy_away)
+        self.away_copy.pack(side="left", padx=(12, 0))
+        self.away_qr_frame = _tk_frame(away_inner, bg="white",
+                                       highlightthickness=0)
+        self.away_qr = _tk_canvas(self.away_qr_frame, width=AWAY_QR_SIZE,
+                                  height=AWAY_QR_SIZE, bg="white",
+                                  highlightthickness=0)
+        self.away_qr.pack()
+        self.away_qr_frame.pack(anchor="w", pady=(8, 0))
 
         separator = _tk_frame(outer, height=1, bg=BORDER)
         separator.pack(fill="x", pady=(14, 10))
@@ -187,6 +226,7 @@ class _Window:
         self._button(footer, "Hide window", self.hide).pack(side="left")
         self._button(footer, "Quit Phonemote", self.quit, danger=True).pack(side="right")
 
+        self._render_away()
         self._center()
 
     def _center(self) -> None:
@@ -405,6 +445,83 @@ class _Window:
 
     def open_browser(self) -> None:
         webbrowser.open(self.url)
+
+    # -- away mode ----------------------------------------------------------
+    def _render_away(self, state: dict | None = None) -> None:
+        """Show the current away-mode state, its link and its QR code."""
+        state = state or self.server.away_state()
+        self._away_state = state
+        enabled = bool(state.get("enabled"))
+        url = str(state.get("url") or "")
+        tailscale = state.get("tailscale") or {}
+        if enabled:
+            self.away_status.configure(
+                text="Away mode is ON - this link works from any network",
+                fg=OK)
+        else:
+            self.away_status.configure(
+                text="Away mode is off - this link only works on the local network",
+                fg=DIM)
+        self.away_entry.configure(state="normal")
+        self.away_entry.delete(0, "end")
+        self.away_entry.insert(0, url or "No away link yet - install Tailscale, "
+                                        "or set away_url in config.json")
+        self.away_entry.configure(state="readonly")
+        source = state.get("source")
+        if source == "tailscale" and tailscale:
+            hint = f"Tailscale detected: {tailscale.get('ip')}"
+            if tailscale.get("dns_name"):
+                hint += f" ({tailscale['dns_name']})"
+            if not tailscale.get("online", True):
+                hint += " - tailscale is offline"
+        elif source == "config":
+            hint = "Link taken from away_url in config.json."
+        else:
+            hint = ("Install Tailscale on this PC and on the phone - it needs "
+                    "no router ports - or expose the app over HTTPS.")
+        self.away_hint.configure(text=hint, fg=DIM)
+        self.away_toggle.configure(
+            text="Turn away mode off" if enabled else "Turn away mode on")
+        if url:
+            try:
+                _draw_qr(self.away_qr, url)
+                self.away_qr_frame.pack(anchor="w", pady=(8, 0))
+            except Exception:  # noqa: BLE001 - never block the window
+                self.away_qr_frame.pack_forget()
+        else:
+            self.away_qr_frame.pack_forget()
+        self._fit_window()
+
+    def toggle_away(self) -> None:
+        """Turn away mode on/off; the change is saved in config.json."""
+        try:
+            current = bool(self.server.away_state().get("enabled"))
+            self.server.set_away(not current)
+        except Exception as exc:  # noqa: BLE001 - show the problem, keep running
+            self.away_hint.configure(text=f"Could not save away mode: {exc}",
+                                     fg=WARN)
+            return
+        self._render_away(self.server.away_state(force=True))
+
+    def copy_away(self) -> None:
+        url = str(self.server.away_state().get("url") or "")
+        if not url:
+            self.away_hint.configure(text="There is no away link yet.", fg=WARN)
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(url)
+        self.away_hint.configure(text="Away link copied", fg=OK)
+        self.root.after(1800, lambda: self._render_away())
+
+    def _poll_away(self) -> None:
+        """Pick up Tailscale coming online or a config change made elsewhere."""
+        try:
+            state = self.server.away_state()
+            if state != getattr(self, "_away_state", None):
+                self._render_away(state)
+        except Exception:  # noqa: BLE001
+            pass
+        self.root.after(6000, self._poll_away)
 
     def _start_tray(self) -> None:
         """Put the icon in the notification area so the hidden app is reachable."""
