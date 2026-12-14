@@ -56,13 +56,18 @@ let wakeLock = null;       // current Screen Wake Lock, if any
 // Mirror (live PC screen).
 const MIRROR_MONITOR_KEY = 'mando_mirror_monitor';
 const MIRROR_HELP_KEY = 'mando_mirror_help';
-const STREAM_WIDTH_HIGH = 1280;   // good quality frame
-const STREAM_WIDTH_LOW = 960;     // reduced frame if the phone renders slowly
-const STREAM_QUALITY_HIGH = 70;
-const STREAM_QUALITY_LOW = 60;
-const CYCLE_DOWN_MS = 95;         // if the average cycle exceeds this (~10 fps), drop the width
-const CYCLE_UP_MS = 45;           // if there is plenty of headroom, go back up (avoids flapping)
-const CYCLE_WINDOW = 6;           // cycles averaged to decide
+const STREAM_WIDTH_HIGH = 1280;   // best frame width
+const STREAM_WIDTH_LOW = 960;     // reduced frame if the phone cannot keep up
+const STREAM_QUALITY_HIGH = 85;   // best JPEG quality of the adaptive range
+const STREAM_QUALITY_LOW = 50;    // worst JPEG quality of the adaptive range
+const QUALITY_STEP = 5;           // quality moves by ±5
+const ADAPT_WINDOW = 20;          // painted intervals averaged to decide
+const ADAPT_MIN_MS = 33;          // faster than this: there is headroom (~30 fps)
+const ADAPT_MAX_MS = 45;          // slower than this: lower the quality (~22 fps)
+const ADAPT_COOLDOWN_MS = 2000;   // at most one change every 2 s
+const WS_RETRY_DELAYS = [500, 1000, 2000, 5000]; // reconnection backoff
+const WS_FALLBACK_FAILURES = 2;   // after this many failed attempts, use HTTP
+const HTTP_POLL_MS = 120;         // pacing of the HTTP fallback loop (~8 fps)
 const PINCH_THRESHOLD = 12;       // px distance change to count as a pinch
 const MAX_MIRROR_SCALE = 4;       // maximum inspection zoom
 const TAP_MAX_MS = 350;           // a press shorter than this can be a tap
@@ -85,6 +90,7 @@ let shutdownEnd = 0;        // instant (ms) when the pending shutdown ends
 let appsSignature = '';     // avoids repainting the app list with no changes
 let statusTimer = 0;
 let countdownTimer = 0;
+let statusInFlight = false;   // avoids overlapping /api/status requests
 let toastTimer = 0;
 
 // Pointer sending: movements are grouped per frame and sent without waiting for
@@ -157,7 +163,6 @@ const mirror = {
   width: settings.mirrorWidth,
   quality: settings.mirrorQuality,
   cycles: [],                // recent cycle times (ms)
-  fpsCycles: [],             // last cycles for the displayed fps average
   lastCycle: 0,
   etag: '',                  // ETag of the last frame (304 = nothing changed)
   paints: [],                // timestamps of frames actually painted
@@ -165,6 +170,18 @@ const mirror = {
   abortController: null,
   timer: 0,
   failures: 0,
+  // WebSocket transport (v1.19): frames are pushed by the server.
+  transport: '',             // 'ws' while the socket works, 'http' for the fallback loop
+  socket: null,              // current WebSocket, if any
+  wsOpen: false,
+  wsAttempts: 0,             // consecutive failed connection attempts
+  reconnectTimer: 0,
+  painting: false,           // a frame is being decoded and painted
+  latestBlob: null,          // newest frame received while painting (older ones are dropped)
+  paintedTotal: 0,           // frames painted since the loop started
+  lastFrameAt: 0,            // timestamp of the last painted frame
+  intervals: [],             // painted frame intervals (adaptive quality)
+  lastAdaptAt: 0,            // last quality/width change (2 s cooldown)
   // One-finger gestures.
   pointers: new Map(),
   gesture: null,             // pending | move | drag | pinch | ignore
@@ -589,12 +606,9 @@ function forgetTokenWithConfirm() {
 
 function startTimers() {
   stopTimers();
-  statusTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') {
-      refreshStatus(true);
-    }
-  }, STATUS_INTERVAL);
-
+  // The interval only exists while the page is visible: onVisibilityChange stops
+  // it when the browser tab is hidden and starts it again when it comes back.
+  statusTimer = setInterval(() => refreshStatus(true), STATUS_INTERVAL);
   countdownTimer = setInterval(updateCountdown, 1000);
 }
 
@@ -606,24 +620,29 @@ function stopTimers() {
 }
 
 async function refreshStatus() {
-  if (!token) {
+  if (!token || statusInFlight) {
     return;
   }
-  const response = await apiRequest('/api/status');
-  if (response.status === 401) {
-    sessionExpired();
-    return;
-  }
-  if (response.offline || !response.data || !response.data.ok) {
-    const before = connected;
-    markConnection(false);
-    if (before !== false) {
-      toast('Lost the connection to the PC. Retrying…', 'error');
+  statusInFlight = true;
+  try {
+    const response = await apiRequest('/api/status');
+    if (response.status === 401) {
+      sessionExpired();
+      return;
     }
-    return;
+    if (response.offline || !response.data || !response.data.ok) {
+      const before = connected;
+      markConnection(false);
+      if (before !== false) {
+        toast('Lost the connection to the PC. Retrying…', 'error');
+      }
+      return;
+    }
+    markConnection(true);
+    applyStatus(response.data);
+  } finally {
+    statusInFlight = false;
   }
-  markConnection(true);
-  applyStatus(response.data);
 }
 
 function markConnection(isConnected) {
@@ -2299,6 +2318,19 @@ function updateMonitorChips() {
 
 /* ----- /api/stream loop (one request per frame, no overlap) ----- */
 
+/* ----- Mirror transport: WebSocket first, HTTP loop as fallback ----- */
+
+/* ?transport=http in the URL forces the old HTTP loop (useful to test the
+   fallback without a broken server). */
+function forcedHttpTransport() {
+  return /[?&]transport=http(?:&|$)/i.test(window.location.search);
+}
+
+function streamQuery() {
+  return 'monitor=' + mirror.monitor + '&width=' + mirror.width +
+    '&quality=' + mirror.quality;
+}
+
 function startStream() {
   if (!token || mirror.active || tab !== 'mirror' || document.visibilityState !== 'visible') {
     return;
@@ -2306,21 +2338,33 @@ function startStream() {
   mirror.active = true;
   mirror.failures = 0;
   mirror.cycles = [];
-  mirror.fpsCycles = [];
   mirror.paints = [];
+  mirror.intervals = [];
+  mirror.lastAdaptAt = 0;
+  mirror.lastFrameAt = 0;
+  mirror.paintedTotal = 0;
+  mirror.painting = false;
+  mirror.latestBlob = null;
+  mirror.wsAttempts = 0;
   mirror.etag = '';
   showMirrorNotice('Connecting to the screen…');
   updateFps(0);
-  requestFrame();
+  if (typeof window.WebSocket === 'function' && !forcedHttpTransport()) {
+    startSocket();
+  } else {
+    startHttpLoop();
+  }
 }
 
 function stopStream() {
   if (!mirror.active) {
+    stopSocket();
     return;
   }
   mirror.active = false;
   clearTimeout(mirror.timer);
   mirror.timer = 0;
+  stopSocket();
   if (mirror.abortController) {
     try {
       mirror.abortController.abort();
@@ -2337,6 +2381,166 @@ function stopStream() {
 function restartStream() {
   stopStream();
   startStream();
+}
+
+/* Opens /api/mirror/ws. Frames arrive as binary Blobs only when the screen
+   changes; the server answers ping frames on its own (the browser API hides
+   them). A failed connection is retried with backoff and, after two failed
+   attempts, the client falls back to the old /api/stream loop. */
+function startSocket() {
+  stopSocket();
+  if (!mirror.active || !token) {
+    return;
+  }
+  mirror.transport = 'ws';
+  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = scheme + '//' + window.location.host + '/api/mirror/ws?t=' +
+    encodeURIComponent(token) + '&' + streamQuery() + '&format=jpeg';
+  let socket;
+  try {
+    socket = new WebSocket(url);
+  } catch (error) {
+    fallbackToHttp();
+    return;
+  }
+  socket.binaryType = 'blob';
+  mirror.socket = socket;
+
+  socket.addEventListener('open', () => {
+    if (mirror.socket !== socket) {
+      return;
+    }
+    mirror.wsOpen = true;
+    mirror.wsAttempts = 0;
+    mirror.failures = 0;
+    hideMirrorNotice();
+    updateFps(performance.now());
+  });
+
+  socket.addEventListener('message', (event) => {
+    if (mirror.socket !== socket || !mirror.active) {
+      return;
+    }
+    // Text frames are server control messages; only binary frames are images.
+    if (typeof event.data === 'string' || !event.data) {
+      return;
+    }
+    handleSocketFrame(event.data);
+  });
+
+  socket.addEventListener('error', () => {
+    if (mirror.socket !== socket) {
+      return;
+    }
+    scheduleSocketRetry(socket);
+  });
+
+  socket.addEventListener('close', (event) => {
+    if (mirror.socket !== socket) {
+      return;
+    }
+    if (event && event.code === 4401) {
+      stopStream();
+      sessionExpired();
+      return;
+    }
+    scheduleSocketRetry(socket);
+  });
+}
+
+function stopSocket() {
+  clearTimeout(mirror.reconnectTimer);
+  mirror.reconnectTimer = 0;
+  const socket = mirror.socket;
+  mirror.socket = null;
+  mirror.wsOpen = false;
+  if (socket) {
+    try {
+      socket.close(1000, 'leaving');
+    } catch (error) {
+      /* already closed */
+    }
+  }
+}
+
+function scheduleSocketRetry(socket) {
+  if (mirror.socket !== socket) {
+    return;
+  }
+  mirror.socket = null;
+  mirror.wsOpen = false;
+  if (!mirror.active) {
+    return;
+  }
+  mirror.wsAttempts += 1;
+  if (mirror.wsAttempts >= WS_FALLBACK_FAILURES) {
+    // No WebSocket support on this server/browser: keep the HTTP loop.
+    fallbackToHttp();
+    return;
+  }
+  showMirrorNotice('Connecting to the screen…');
+  updateFps(0);
+  const delay = WS_RETRY_DELAYS[Math.min(mirror.wsAttempts - 1, WS_RETRY_DELAYS.length - 1)];
+  clearTimeout(mirror.reconnectTimer);
+  mirror.reconnectTimer = setTimeout(() => {
+    if (mirror.active && tab === 'mirror') {
+      startSocket();
+    }
+  }, delay);
+}
+
+function fallbackToHttp() {
+  if (!mirror.active) {
+    return;
+  }
+  stopSocket();
+  mirror.wsAttempts = 0;
+  startHttpLoop();
+}
+
+function startHttpLoop() {
+  mirror.transport = 'http';
+  mirror.failures = 0;
+  requestFrame();
+}
+
+/* Receives one binary frame. While a frame is being painted only the newest
+   pending one is kept: decoding more than one at a time adds lag. */
+function handleSocketFrame(blob) {
+  if (!blob || !blob.size) {
+    return;
+  }
+  if (mirror.painting) {
+    mirror.latestBlob = blob;
+    return;
+  }
+  paintSocketBlob(blob);
+}
+
+function paintSocketBlob(blob) {
+  mirror.painting = true;
+  paintFrame(blob).then(() => {
+    mirror.painting = false;
+    if (!mirror.active) {
+      return;
+    }
+    const now = performance.now();
+    const cycle = mirror.lastFrameAt ? now - mirror.lastFrameAt : 0;
+    if (cycle) {
+      applyAdaptiveInterval(cycle);
+    }
+    mirror.lastFrameAt = now;
+    mirror.paintedTotal += 1;
+    hideMirrorNotice();
+    updateFps(cycle);
+    const pending = mirror.latestBlob;
+    mirror.latestBlob = null;
+    if (pending && mirror.active) {
+      paintSocketBlob(pending);
+    }
+  }).catch(() => {
+    mirror.painting = false;
+  });
 }
 
 function releaseMirrorUrl() {
@@ -2380,7 +2584,7 @@ async function requestFrame() {
       hideMirrorNotice();
       updateFps(performance.now() - start);
       if (mirror.active) {
-        mirror.timer = setTimeout(requestFrame, 0);
+        mirror.timer = setTimeout(requestFrame, HTTP_POLL_MS);
       }
       return;
     }
@@ -2404,15 +2608,27 @@ async function requestFrame() {
     const cycle = performance.now() - start;
     mirror.lastCycle = cycle;
     mirror.cycles.push(cycle);
-    if (mirror.cycles.length > CYCLE_WINDOW) {
+    if (mirror.cycles.length > ADAPT_WINDOW) {
       mirror.cycles.shift();
     }
-    mirror.failures = 0;
-    adjustStreamQuality();
+    const now = performance.now();
+    if (mirror.transport === 'ws') {
+      const interval = mirror.lastFrameAt ? now - mirror.lastFrameAt : 0;
+      mirror.lastFrameAt = now;
+      if (interval) {
+        applyAdaptiveInterval(interval);
+      }
+    } else {
+      // HTTP polling: the useful latency is the request+paint cycle, not the poll gap.
+      applyAdaptiveInterval(cycle);
+    }
+    mirror.paintedTotal += 1;
     hideMirrorNotice();
     updateFps(cycle);
     if (mirror.active) {
-      mirror.timer = setTimeout(requestFrame, 0);
+      // Pace the fallback polling so an unchanged screen cannot spin the loop.
+      const wait = Math.max(0, HTTP_POLL_MS - (performance.now() - start));
+      mirror.timer = setTimeout(requestFrame, wait);
     }
   } catch (error) {
     if (error && error.name === 'AbortError') {
@@ -2475,25 +2691,54 @@ function paintFrame(blob) {
   });
 }
 
-/* Drops the width if the phone renders slowly; recovers it if there is headroom. */
-function adjustStreamQuality() {
-  if (mirror.cycles.length < 3) {
+/* Adaptive quality (HTTP and WebSocket alike): quality moves ±5 inside
+   50…85 when the rolling average of 20 painted intervals leaves 33–45 ms;
+   the width also shrinks to 960 when the phone is chronically slow and goes
+   back to the setting when there is headroom. One change every 2 s. */
+function applyAdaptiveInterval(interval) {
+  mirror.intervals.push(interval);
+  if (mirror.intervals.length > ADAPT_WINDOW) {
+    mirror.intervals.shift();
+  }
+  const now = performance.now();
+  if (now - mirror.lastAdaptAt < ADAPT_COOLDOWN_MS) {
     return;
   }
-  const average = mirror.cycles.reduce((sum, value) => sum + value, 0) / mirror.cycles.length;
-  if (average > CYCLE_DOWN_MS && mirror.width > STREAM_WIDTH_LOW) {
+  if (mirror.intervals.length < ADAPT_WINDOW) {
+    return;
+  }
+  const average = mirror.intervals.reduce((sum, value) => sum + value, 0) /
+    mirror.intervals.length;
+  let changed = false;
+
+  if (average > ADAPT_MAX_MS && mirror.quality > STREAM_QUALITY_LOW) {
+    mirror.quality = Math.max(STREAM_QUALITY_LOW, mirror.quality - QUALITY_STEP);
+    changed = true;
+  } else if (average < ADAPT_MIN_MS && mirror.quality < STREAM_QUALITY_HIGH) {
+    mirror.quality = Math.min(STREAM_QUALITY_HIGH, mirror.quality + QUALITY_STEP);
+    changed = true;
+  }
+
+  const fps = paintedFps();
+  if (fps > 0 && fps < 8 && mirror.width > STREAM_WIDTH_LOW) {
     mirror.width = STREAM_WIDTH_LOW;
-    mirror.quality = STREAM_QUALITY_LOW;
-    mirror.cycles = [];
+    changed = true;
   } else if (
-    average < CYCLE_UP_MS &&
     mirror.width < settings.mirrorWidth &&
-    mirror.cycles.length === CYCLE_WINDOW
+    average < ADAPT_MIN_MS &&
+    fps >= 12
   ) {
     mirror.width = settings.mirrorWidth;
-    mirror.quality = settings.mirrorQuality;
-    mirror.cycles = [];
+    changed = true;
   }
+
+  if (!changed) {
+    return;
+  }
+  mirror.lastAdaptAt = now;
+  mirror.intervals = [];
+  // The query parameters are fixed per connection: reopen with the new ones.
+  restartStream();
 }
 
 /* Notes a frame that was really painted (304 answers paint nothing). */
@@ -2512,22 +2757,29 @@ function paintedFps() {
 }
 
 function updateFps(cycle) {
+  el.mirrorFps.dataset.transport = mirror.transport || '';
   if (!mirror.active) {
     el.mirrorFps.textContent = 'Paused';
     el.mirrorFps.title = '';
     return;
   }
-  if (mirror.cycles.length < 2) {
+  if (!mirror.paintedTotal) {
     el.mirrorFps.textContent = 'Connecting…';
     el.mirrorFps.title = '';
     return;
   }
-  const average = mirror.cycles.reduce((sum, value) => sum + value, 0) / mirror.cycles.length;
   const fps = paintedFps();
+  const samples = mirror.intervals.length ? mirror.intervals : mirror.cycles;
+  const average = samples.length
+    ? samples.reduce((sum, value) => sum + value, 0) / samples.length
+    : 0;
+  const transport = mirror.transport === 'ws' ? 'WebSocket' : 'HTTP';
   el.mirrorFps.textContent = (fps ? fps + ' fps' : 'Idle') + ' · ' + mirror.width + 'px';
-  el.mirrorFps.title = (fps
-    ? 'Painted frames per second'
-    : 'The screen is not changing') + ' · average cycle ' + Math.round(average) + ' ms';
+  el.mirrorFps.title = transport + ' · ' + (fps
+    ? 'painted frames per second'
+    : 'the screen is not changing') + (average
+    ? ' · average ' + Math.round(average) + ' ms'
+    : '');
 }
 
 function showMirrorNotice(text) {
@@ -3681,13 +3933,17 @@ function onVisibilityChange() {
     return;
   }
   if (document.visibilityState === 'visible') {
+    // Back in sight: poll the status at once and reopen the mirror loop.
+    startTimers();
     refreshStatus(true);
     if (tab === 'mirror') {
       startStream();
     }
     updateWakeLock();
   } else {
-    // No browser tab in sight: no frames to request and no pad to keep.
+    // No browser tab in sight: no frames to request, no pad to keep and no
+    // /api/status polling (the interval is stopped, not just skipped).
+    stopTimers();
     stopStream();
     stopTrackpad();
     updateWakeLock();
