@@ -108,6 +108,11 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.23**: Mirror fullscreen is now full-bleed: the toolbar, tap hint and help block are hidden, the
+  image fills the phone screen with black bars where the aspect ratio does not match, and two round
+  buttons float in the top-right corner (exit fullscreen and **?** help). The help popup lists the
+  gestures and closes with Close, the backdrop or Escape; browsers without the Fullscreen API
+  (iOS Safari) get the same layout through a pseudo-fullscreen fallback. No API changes.
 - **1.22**: the installer now installs a normal program folder (the portable `phonemote.exe` is
   still a single file). The one-file build unpacked Python and Tk into `%TEMP%\_MEI…` on every
   launch, and on some machines security software removed or locked files there, which made the app
