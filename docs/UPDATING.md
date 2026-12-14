@@ -108,6 +108,13 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.24**: Alt+Tab from the phone: an **Alt+Tab** chip on the Remote tab next to Precision and a
+  floating button in the bottom-left corner of the Mirror (also in fullscreen) switch to the previous
+  window. Mirror **Image size → Auto (this phone)** is the new default: frames use the phone's own
+  screen size (typically 960–1280 px) instead of a fixed 1920, so the frame rate stays high, and a
+  rotation or resize updates the width by itself; higher fixed sizes look sharper but use more Wi-Fi.
+  Frames are encoded straight from the BGRX buffer and `BitBlt` is used when no scaling is needed.
+  The API gains the `alt_tab` action.
 - **1.23**: Mirror fullscreen is now full-bleed: the toolbar, tap hint and help block are hidden, the
   image fills the phone screen with black bars where the aspect ratio does not match, and two round
   buttons float in the top-right corner (exit fullscreen and **?** help). The help popup lists the
