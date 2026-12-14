@@ -108,6 +108,10 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.25**: **Win+Tab** from the phone: a chip next to Alt+Tab on the Remote tab and a second floating
+  button in the bottom-left corner of the Mirror (also in fullscreen) open the Windows Task View, with
+  all open windows and virtual desktops. Alt+Tab keeps switching straight to the previous window. The
+  API gains the `win_tab` action.
 - **1.24**: Alt+Tab from the phone: an **Alt+Tab** chip on the Remote tab next to Precision and a
   floating button in the bottom-left corner of the Mirror (also in fullscreen) switch to the previous
   window. Mirror **Image size → Auto (this phone)** is the new default: frames use the phone's own

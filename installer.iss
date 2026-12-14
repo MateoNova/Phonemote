@@ -5,7 +5,7 @@
 ; value below. Keep it in sync with VERSION in server.py.
 
 #ifndef AppVersion
-  #define AppVersion "1.24"
+  #define AppVersion "1.25"
 #endif
 
 #define AppName "Phonemote"
