@@ -221,6 +221,26 @@ class _Window:
         self.update_status = self._label(checks, "", size=8, color=DIM)
         self.update_status.pack(side="right")
 
+        links = self._frame(outer)
+        links.pack(fill="x", pady=(10, 0))
+        entries = [("Settings", self.open_settings),
+                   ("Web UI", self.open_browser),
+                   ("Help", self.open_help),
+                   ("GitHub", self.open_github)]
+        for index, (label, command) in enumerate(entries):
+            if index:
+                self._label(links, "·", size=8, color=BORDER).pack(side="left", padx=5)
+            self._link(links, label, command).pack(side="left")
+
+        extra = self._extra_links()
+        if extra:
+            profiles = self._frame(outer)
+            profiles.pack(fill="x", pady=(6, 0))
+            for index, (label, command) in enumerate(extra):
+                if index:
+                    self._label(profiles, "·", size=8, color=BORDER).pack(side="left", padx=5)
+                self._link(profiles, label, command).pack(side="left")
+
         footer = self._frame(outer)
         footer.pack(fill="x", pady=(10, 0))
         self._button(footer, "Hide window", self.hide).pack(side="left")
@@ -231,8 +251,8 @@ class _Window:
 
     def _center(self) -> None:
         self.root.update_idletasks()
-        width = max(self.root.winfo_width(), WINDOW_WIDTH)
-        height = self.root.winfo_height()
+        width = max(self.root.winfo_width(), self.root.winfo_reqwidth(), WINDOW_WIDTH)
+        height = max(self.root.winfo_height(), self.root.winfo_reqheight())
         x = (self.root.winfo_screenwidth() - width) // 2
         y = (self.root.winfo_screenheight() - height) // 3
         self.root.geometry(f"{width}x{height}+{max(0, x)}+{max(0, y)}")
@@ -445,6 +465,44 @@ class _Window:
 
     def open_browser(self) -> None:
         webbrowser.open(self.url)
+
+    def open_settings(self) -> None:
+        """Open the phone page directly on its Settings tab."""
+        webbrowser.open(self.url + "&tab=settings")
+
+    def open_help(self) -> None:
+        """Open the troubleshooting section of the project page."""
+        webbrowser.open(self._repo_url() + "#troubleshooting")
+
+    def open_github(self) -> None:
+        webbrowser.open(self._repo_url())
+
+    def _repo_url(self) -> str:
+        from updates import DEFAULT_REPO  # local import: no cycle at import time
+        repo = str(self.cfg.get("update_repo") or DEFAULT_REPO)
+        return f"https://github.com/{repo}"
+
+    def _extra_links(self) -> list[tuple[str, object]]:
+        """Profile links configured in config.json ("links": [{label, url}]).
+
+        The app is also a place to point people at the author's other pages
+        (portfolio, LinkedIn, Fiverr, a coffee page...), so they are config
+        driven instead of hard-coded: whatever the user lists appears in the
+        window footer next to Settings and GitHub.
+        """
+        entries: list[tuple[str, object]] = []
+        raw = self.cfg.get("links") or []
+        if not isinstance(raw, list):
+            return entries
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            label = str(item.get("label") or "").strip()
+            url = str(item.get("url") or "").strip()
+            if not label or not url.startswith(("http://", "https://")):
+                continue
+            entries.append((label, lambda _url=url: webbrowser.open(_url)))
+        return entries
 
     # -- away mode ----------------------------------------------------------
     def _render_away(self, state: dict | None = None) -> None:

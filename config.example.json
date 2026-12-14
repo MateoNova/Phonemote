@@ -58,5 +58,6 @@
   "notify_server": "https://ntfy.sh",
   "notify_topic": "phonemote-releases",
   "auto_keyboard": true,
-  "tray_icon": true
+  "tray_icon": true,
+  "links": []
 }
