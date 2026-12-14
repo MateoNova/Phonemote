@@ -24,7 +24,7 @@ jobs:
         run: pip install --disable-pip-version-check pyinstaller pillow
 
       - name: Build phonemote.exe
-        run: py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name phonemote --icon "assets/icon.ico" --add-data "static;static" --add-data "assets/icon-256.png;assets" --add-data "focus_helper.ps1;." --hidden-import gui server.py
+        run: py -3.12 -m PyInstaller --noconfirm --clean --onefile --windowed --name phonemote --icon "assets/icon.ico" --add-data "static;static" --add-data "assets;assets" --add-data "focus_helper.ps1;." --hidden-import gui server.py
 
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
