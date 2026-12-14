@@ -1440,11 +1440,83 @@ code {
   font-size: 16px;
 }
 
-.quick-keys {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+/* Keyboard sheet: fixed overlay that starts with the PC field's text. */
+.kb-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
 }
+
+.kb-sheet {
+  width: 100%;
+  max-width: 720px;
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px calc(14px + var(--safe-bottom));
+  background: var(--bg-2);
+  border-top: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  box-shadow: 0 -12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.kb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kb-title {
+  font-weight: 700;
+}
+
+.kb-hint {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.kb-input {
+  width: 100%;
+  min-height: 76px;
+  max-height: 32vh;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  resize: none;
+}
+
+.kb-note {
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+@media (max-width: 380px) {
+  .kb-sheet {
+    gap: 8px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .kb-input {
+    min-height: 64px;
+  }
+}
+
+
 
 .key {
   min-height: 48px;
@@ -1511,6 +1583,13 @@ code {
 }
 
 /* ---------- Floating notifications (toast) ---------- */
+
+/* With the keyboard sheet open, notifications move to the top so they never
+   cover what is being typed. */
+body.kb-open .toast {
+  bottom: auto;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+}
 
 .toast {
   position: fixed;

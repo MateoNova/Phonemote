@@ -13,7 +13,7 @@ const CONFIRM_TIMEOUT = 5000;    // ms to confirm a dangerous action
 
 // Client-side settings: they only affect this phone and live in localStorage.
 const SETTINGS_KEY = 'mando_settings';
-const SETTINGS_VERSION = 2;
+const SETTINGS_VERSION = 3;
 
 // Remote touchpad (relative finger movement) and cursor map.
 const POINTER_LIMIT = 2000;       // contract cap for dx/dy per request
@@ -47,7 +47,8 @@ const SETTINGS_DEFAULTS = {
   mirrorWidth: 1280,       // base width of the mirror stream
   scrollSpeed: 'standard', // scroll bar speed multiplier: slow | standard | fast
   vibration: true,
-  wakeLock: true
+  wakeLock: true,
+  autoKeyboard: true      // open the keyboard when a click lands on a text field
 };
 const settings = loadSettings();
 let wakeLock = null;       // current Screen Wake Lock, if any
@@ -194,7 +195,12 @@ const mirror = {
   previousText: ''
 };
 
-let keyboardChain = Promise.resolve(); // order of type_text/key
+let keyboardChain = Promise.resolve(); // order of key actions
+let lastAutoKeyboardT = 0;             // debounce for auto-opening on clicks
+const AUTO_KEYBOARD_DEBOUNCE_MS = 400;
+const KB_MAX_TEXT_IN_FLIGHT = 2;       // type_text requests allowed at once
+let kbTextInFlight = 0;
+const kbTextQueue = [];                // text still waiting for a free slot
 
 // Air mode state.
 let airActive = false;
@@ -373,6 +379,11 @@ function init() {
   el.keyboardInput = $('#keyboard-input');
   el.keyboardClose = $('#keyboard-close');
   el.quickKeys = $('.quick-keys');
+  el.kbOverlay = $('#kb-overlay');
+  el.kbInput = $('#kb-input');
+  el.kbHint = $('#kb-hint');
+  el.kbClose = $('#kb-close');
+  el.kbQuickKeys = $('#kb-quick-keys');
 
   // Settings tab.
   el.settingsSpeed = $('#settings-speed');
@@ -384,6 +395,7 @@ function init() {
   el.settingsScrollSpeed = $('#settings-scroll-speed');
   el.settingsVibration = $('#settings-vibration');
   el.settingsWake = $('#settings-wake');
+  el.settingsAutoKeyboard = $('#settings-auto-keyboard');
   el.settingsMachine = $('#settings-machine');
   el.settingsVersion = $('#settings-version');
   el.settingsUrl = $('#settings-url');
@@ -939,6 +951,10 @@ async function runAction(action, params) {
 
   // Refresh the status: a shutdown shows the countdown and a cancel removes it.
   refreshStatus(true);
+  // A left click may have landed on a text field: prefill the keyboard sheet.
+  if (data.ok && isLeftClickAction(action, params && params.button)) {
+    maybeAutoOpenKeyboard(data.keyboard);
+  }
   return data.ok === true;
 }
 
@@ -1582,7 +1598,32 @@ function flushTrackpadFrame() {
 /* One-shot gesture action (click, mouse_down, mouse_up, scroll): fire and
    forget, errors are already reported to the connection dot by sendRawAction. */
 function sendGestureAction(body) {
-  sendRawAction(body).catch(() => {});
+  const request = sendRawAction(body);
+  if (isLeftClickAction(body.action, body.button)) {
+    maybeAutoOpenKeyboardFromResponse(request);
+  } else {
+    request.catch(() => {});
+  }
+}
+
+/* Left-click responses can carry the focused PC field: open the sheet with it. */
+function maybeAutoOpenKeyboardFromResponse(request) {
+  request
+    .then(async (response) => {
+      if (!response || !response.ok) {
+        return;
+      }
+      let data = null;
+      try {
+        data = await response.json();
+      } catch (error) {
+        data = null;
+      }
+      if (data && data.ok) {
+        maybeAutoOpenKeyboard(data.keyboard);
+      }
+    })
+    .catch(() => {});
 }
 
 /* ---------- Sending to the server ---------- */
@@ -2181,11 +2222,25 @@ function initMirror() {
   el.mirrorFrame.addEventListener('pointercancel', onMirrorUp);
   el.mirrorFrame.addEventListener('contextmenu', (event) => event.preventDefault());
 
-  // Keyboard.
+  // Keyboard sheet (the ⌨ button opens it; clicks on text fields auto-open it).
   el.keyboardToggle.addEventListener('click', toggleKeyboard);
+  el.kbClose.addEventListener('click', closeKeyboard);
+  el.kbInput.addEventListener('input', onKeyboardInput);
+  el.kbInput.addEventListener('keydown', onKeyboardKeydown);
+  el.kbQuickKeys.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-key]');
+    if (!button) {
+      return;
+    }
+    onKeyboardQuickKey(button.dataset.key);
+  });
+  el.kbOverlay.addEventListener('click', (event) => {
+    if (event.target === el.kbOverlay) {
+      closeKeyboard();
+    }
+  });
+  // The legacy panel is never shown anymore, but its ids stay wired.
   el.keyboardClose.addEventListener('click', closeKeyboard);
-  el.keyboardInput.addEventListener('input', onKeyboardInput);
-  el.keyboardInput.addEventListener('keydown', onKeyboardKeydown);
   el.quickKeys.addEventListener('click', (event) => {
     const button = event.target.closest('[data-key]');
     if (!button) {
@@ -2556,7 +2611,13 @@ function absAction(action, nx, ny, button) {
   if (button) {
     body.button = button;
   }
-  sendRawAction(body).catch(() => {});
+  const request = sendRawAction(body);
+  if (isLeftClickAction(action, button)) {
+    // A click on a text field carries its content: prefill the keyboard.
+    maybeAutoOpenKeyboardFromResponse(request);
+  } else {
+    request.catch(() => {});
+  }
 }
 
 /* ----- Mirror gestures ----- */
@@ -2780,28 +2841,79 @@ function applyMirrorTransform() {
   }
 }
 
-/* ----- Mirror keyboard ----- */
+/* ----- Keyboard sheet ----- */
 
 function toggleKeyboard() {
   if (mirror.keyboardOpen) {
     closeKeyboard();
   } else {
-    openKeyboard();
+    openKeyboardFromFocus();
   }
 }
 
-function openKeyboard() {
+/* Manual ⌨ button: ask the PC which field has focus so the sheet opens with
+   the text that is already there (nothing is sent back to the PC). */
+async function openKeyboardFromFocus() {
+  if (!token || mirror.keyboardOpen) {
+    return;
+  }
+  const response = await apiRequest('/api/focus');
+  if (response.status === 401) {
+    sessionExpired();
+    return;
+  }
+  const data = response.data || {};
+  const keyboard = data.ok && data.keyboard && data.keyboard.editable ? data.keyboard : null;
+  openKeyboardSheet(keyboard);
+}
+
+/* Opens the sheet prefilled with the PC field text (password fields stay
+   empty) and the caret where the PC had it. mirror.previousText holds the
+   baseline so the diff below never sends what was already there. */
+function openKeyboardSheet(keyboard) {
   if (!token) {
     return;
   }
   mirror.keyboardOpen = true;
   cancelMirrorGesture(); // avoids ghost clicks while typing
-  stopTrackpad();          // no ghost moves/clicks while typing
-  stopScrollBar();         // and no runaway scrolling either
-  el.keyboardPanel.hidden = false;
+  stopTrackpad();        // no ghost moves/clicks while typing
+  stopScrollBar();       // and no runaway scrolling either
+
+  const password = !!(keyboard && keyboard.password);
+  const rawText = keyboard && !password && typeof keyboard.text === 'string' ? keyboard.text : '';
+  const text = normalizeFieldText(rawText);
+  let caret = 0;
+  if (!password && keyboard && Number.isFinite(Number(keyboard.caret))) {
+    caret = Math.max(0, Math.min(text.length, Number(keyboard.caret)));
+  }
+
+  el.kbInput.value = text;
+  mirror.previousText = text;
+  el.kbHint.hidden = true;
+  el.kbHint.textContent = '';
+  if (password) {
+    el.kbHint.textContent = 'Password field';
+    el.kbHint.hidden = false;
+  } else if (keyboard && keyboard.truncated) {
+    el.kbHint.textContent = 'The field is long: the beginning is not shown.';
+    el.kbHint.hidden = false;
+  }
+
+  el.kbOverlay.hidden = false;
+  document.body.classList.add('kb-open');
   el.keyboardToggle.setAttribute('aria-expanded', 'true');
-  mirror.previousText = el.keyboardInput.value;
-  setTimeout(() => el.keyboardInput.focus(), 60);
+  setTimeout(() => {
+    el.kbInput.focus();
+    try {
+      el.kbInput.setSelectionRange(caret, caret);
+    } catch (error) {
+      // Some mobile browsers refuse to move the caret on a textarea.
+    }
+  }, 60);
+}
+
+function normalizeFieldText(text) {
+  return String(text).replace(/\r\n?/g, '\n');
 }
 
 function closeKeyboard() {
@@ -2809,11 +2921,33 @@ function closeKeyboard() {
     return;
   }
   mirror.keyboardOpen = false;
-  if (el.keyboardPanel) {
-    el.keyboardPanel.hidden = true;
-  }
+  el.kbOverlay.hidden = true;
+  document.body.classList.remove('kb-open');
   el.keyboardToggle.setAttribute('aria-expanded', 'false');
-  el.keyboardInput.blur();
+  el.kbInput.blur();
+}
+
+/* Auto-open after a left click: only editable fields, never when the user
+   disabled it or a sheet is open. The debounce eats quick repeated taps. */
+function maybeAutoOpenKeyboard(keyboard) {
+  if (!keyboard || !keyboard.editable || !settings.autoKeyboard) {
+    return;
+  }
+  if (mirror.keyboardOpen) {
+    return;
+  }
+  const now = Date.now();
+  if (now - lastAutoKeyboardT < AUTO_KEYBOARD_DEBOUNCE_MS) {
+    return;
+  }
+  lastAutoKeyboardT = now;
+  openKeyboardSheet(keyboard);
+}
+
+/* Only left clicks can target a text field. */
+function isLeftClickAction(action, button) {
+  return (action === 'click' || action === 'click_at' || action === 'double_click') &&
+    (!button || button === 'left');
 }
 
 /* Every field change becomes type_text/backspace without sending the whole field. */
@@ -2821,7 +2955,7 @@ function onKeyboardInput() {
   if (!mirror.keyboardOpen || !token) {
     return;
   }
-  const next = el.keyboardInput.value;
+  const next = el.kbInput.value;
   const old = mirror.previousText;
   if (next === old) {
     return;
@@ -2853,10 +2987,67 @@ function onKeyboardInput() {
   }
 }
 
+/* Special keys inside the sheet. Backspace/Delete also edit the visible text
+   so what the sheet shows stays in sync with the PC field. */
+function onKeyboardQuickKey(key) {
+  if (!mirror.keyboardOpen || !token || !key) {
+    return;
+  }
+  if (key === 'backspace' || key === 'delete') {
+    const value = el.kbInput.value;
+    const start = el.kbInput.selectionStart === null ? value.length : el.kbInput.selectionStart;
+    const end = el.kbInput.selectionEnd === null ? start : el.kbInput.selectionEnd;
+    let next = value;
+    let caret = start;
+    if (start !== end) {
+      next = value.slice(0, start) + value.slice(end);
+      caret = start;
+    } else if (key === 'backspace' && start > 0) {
+      next = value.slice(0, start - 1) + value.slice(start);
+      caret = start - 1;
+    } else if (key === 'delete' && start < value.length) {
+      next = value.slice(0, start) + value.slice(start + 1);
+    }
+    if (next !== value) {
+      setKeyboardText(next, caret);
+    }
+    queueKey(key);
+    return;
+  }
+  if (key === 'enter') {
+    insertKeyboardText('\n');
+    queueKey('enter');
+    return;
+  }
+  // Tab and arrows only change the focus/caret on the PC.
+  queueKey(key);
+}
+
+function setKeyboardText(next, caret) {
+  el.kbInput.value = next;
+  mirror.previousText = next;
+  try {
+    el.kbInput.setSelectionRange(caret, caret);
+  } catch (error) {
+    // Ignore: the value is already right.
+  }
+}
+
+function insertKeyboardText(text) {
+  const value = el.kbInput.value;
+  const start = el.kbInput.selectionStart === null ? value.length : el.kbInput.selectionStart;
+  const end = el.kbInput.selectionEnd === null ? start : el.kbInput.selectionEnd;
+  setKeyboardText(value.slice(0, start) + text + value.slice(end), start + text.length);
+}
+
 function onKeyboardKeydown(event) {
   if (event.key === 'Enter') {
     event.preventDefault();
+    insertKeyboardText('\n');
     queueKey('enter');
+  } else if (event.key === 'Tab') {
+    event.preventDefault();
+    queueKey('tab');
   } else if (event.key === 'Escape') {
     event.preventDefault();
     closeKeyboard();
@@ -2873,14 +3064,27 @@ function queueKey(key) {
     .catch(() => {});
 }
 
+/* type_text goes out fire-and-forget with at most two requests in flight, so
+   typing never waits for a round-trip; the rest waits in a small FIFO. */
 function queueText(text) {
   if (!token || !text) {
     return;
   }
-  keyboardChain = keyboardChain
-    .catch(() => {})
-    .then(() => sendKeyboardAction('type_text', { text: text }))
-    .catch(() => {});
+  kbTextQueue.push(text);
+  flushKeyboardText();
+}
+
+function flushKeyboardText() {
+  while (kbTextInFlight < KB_MAX_TEXT_IN_FLIGHT && kbTextQueue.length > 0) {
+    const text = kbTextQueue.shift();
+    kbTextInFlight += 1;
+    sendKeyboardAction('type_text', { text: text })
+      .catch(() => {})
+      .finally(() => {
+        kbTextInFlight = Math.max(0, kbTextInFlight - 1);
+        flushKeyboardText();
+      });
+  }
 }
 
 async function sendKeyboardAction(action, params) {
@@ -2945,6 +3149,9 @@ function loadSettings() {
       : SETTINGS_DEFAULTS.scrollSpeed;
     result.vibration = typeof parsed.vibration === 'boolean' ? parsed.vibration : SETTINGS_DEFAULTS.vibration;
     result.wakeLock = typeof parsed.wakeLock === 'boolean' ? parsed.wakeLock : SETTINGS_DEFAULTS.wakeLock;
+    result.autoKeyboard = typeof parsed.autoKeyboard === 'boolean'
+      ? parsed.autoKeyboard
+      : SETTINGS_DEFAULTS.autoKeyboard;
   } catch (error) {
     // Unreadable storage: keep the defaults.
   }
@@ -2986,6 +3193,7 @@ function applySettingsToControls() {
   el.settingsScrollSpeed.value = settings.scrollSpeed;
   el.settingsVibration.setAttribute('aria-checked', settings.vibration ? 'true' : 'false');
   el.settingsWake.setAttribute('aria-checked', settings.wakeLock ? 'true' : 'false');
+  el.settingsAutoKeyboard.setAttribute('aria-checked', settings.autoKeyboard ? 'true' : 'false');
   updateTrackpadHint();
 }
 
@@ -3294,6 +3502,12 @@ function initSettings() {
     el.settingsWake.setAttribute('aria-checked', settings.wakeLock ? 'true' : 'false');
     saveSettings();
     updateWakeLock();
+  });
+
+  el.settingsAutoKeyboard.addEventListener('click', () => {
+    settings.autoKeyboard = !settings.autoKeyboard;
+    el.settingsAutoKeyboard.setAttribute('aria-checked', settings.autoKeyboard ? 'true' : 'false');
+    saveSettings();
   });
 
   el.settingsCopy.addEventListener('click', copyAccessLink);

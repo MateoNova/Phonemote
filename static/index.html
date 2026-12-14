@@ -575,6 +575,20 @@
           </div>
         </div>
 
+        <h2 class="section-title">Keyboard</h2>
+        <div class="settings-card">
+          <div class="setting-row">
+            <div class="setting-text">
+              <p id="settings-auto-keyboard-title" class="setting-name">Open the keyboard when I click a text field</p>
+              <p class="setting-help">When a tap lands on a text field on the PC, the keyboard opens with that text already filled in.</p>
+            </div>
+            <button id="settings-auto-keyboard" class="switch" type="button" role="switch"
+                    aria-checked="true" aria-labelledby="settings-auto-keyboard-title">
+              <span class="switch-knob" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
         <h2 class="section-title">Updates</h2>
         <div class="settings-card" id="settings-updates-card">
           <p id="settings-update-version" class="settings-line">Phonemote v—</p>
@@ -627,8 +641,39 @@
     <!-- The shared #keyboard-toggle lives inside the Remote shell; setTab()
          moves it to #app (floating) while the Mirror tab is active. -->
 
-    <!-- Mirror keyboard: fixed bottom panel. Opening it pauses mirror taps
-         so no ghost clicks get through. -->
+    <!-- Keyboard sheet: opens from the ⌨ button or automatically when a tap
+         lands on a text field on the PC. It starts with the field's current
+         text (never sent back), so only the new keystrokes reach the PC. -->
+    <div id="kb-overlay" class="kb-overlay" role="dialog" aria-modal="true"
+         aria-label="PC keyboard" hidden>
+      <div class="kb-sheet">
+        <div class="kb-header">
+          <p class="kb-title">Type on the PC</p>
+          <button id="kb-close" class="icon-button" type="button" aria-label="Close the keyboard">
+            <svg class="icon" aria-hidden="true"><use href="#i-cancel"/></svg>
+          </button>
+        </div>
+        <p id="kb-hint" class="kb-hint" role="status" aria-live="polite" hidden></p>
+        <label class="sr-only" for="kb-input">Text in the PC field</label>
+        <textarea id="kb-input" class="kb-input" rows="2" inputmode="text"
+                  autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                  placeholder="Type here…"></textarea>
+        <div id="kb-quick-keys" class="quick-keys" role="group" aria-label="Special keys">
+          <button class="button key" type="button" data-key="enter">Enter</button>
+          <button class="button key" type="button" data-key="tab">Tab</button>
+          <button class="button key" type="button" data-key="backspace" aria-label="Backspace">⌫</button>
+          <button class="button key" type="button" data-key="up" aria-label="Up arrow">↑</button>
+          <button class="button key" type="button" data-key="down" aria-label="Down arrow">↓</button>
+          <button class="button key" type="button" data-key="left" aria-label="Left arrow">←</button>
+          <button class="button key" type="button" data-key="right" aria-label="Right arrow">→</button>
+          <button class="button key" type="button" data-key="delete">Del</button>
+        </div>
+        <p class="kb-note">Only the keys you press are sent to the PC. The text above starts with what the field already has.</p>
+      </div>
+    </div>
+
+    <!-- Legacy mirror keyboard panel: kept for its stable ids, no longer shown.
+         Opening the sheet pauses mirror taps so no ghost clicks get through. -->
     <div id="keyboard-panel" class="keyboard-panel" role="dialog" aria-label="PC keyboard" hidden>
       <div class="keyboard-panel-header">
         <p class="keyboard-panel-title">Type on the PC</p>
