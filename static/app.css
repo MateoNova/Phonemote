@@ -1403,13 +1403,17 @@ code {
   height: 22px;
 }
 
-/* Alt+Tab overlay button: bottom-left inside the mirror frame, visible in both
-   the normal layout and fullscreen. The wrapper never blocks mirror gestures. */
+/* Alt+Tab and Win+Tab overlay buttons: bottom-left inside the mirror frame,
+   visible in both the normal layout and fullscreen. The wrapper never blocks
+   mirror gestures; only the two round buttons accept taps. */
 .mirror-alt-tab {
   position: absolute;
   left: calc(10px + env(safe-area-inset-left, 0px));
   bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   pointer-events: none;
 }
 
@@ -1915,6 +1919,19 @@ body.kb-open .toast {
   margin-top: 6px;
   border-color: var(--border-strong);
   background: var(--bg-2);
+}
+
+/* The pairing QR card only appears when the page is opened from the PC itself
+   (localhost). On phone-width screens it cannot be scanned from that same
+   phone and, being ~510 px tall, it pushed the Remote controls under the fixed
+   tab bar, so it is hidden there. Widen the window on the PC to see it again. */
+@media (max-width: 600px) {
+  /* Remote tab only: the pairing card is ~510 px tall and pushed the trackpad
+     tools under the fixed tab bar. Other tabs keep it, so the phone-sized
+     pairing screen still works. */
+  #app[data-tab="screen"] #qr-card {
+    display: none;
+  }
 }
 
 /* With four tabs, on very narrow screens the text shrinks a little. */

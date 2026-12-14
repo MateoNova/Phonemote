@@ -133,6 +133,14 @@
       <rect x="9.5" y="11" width="12" height="9" rx="1.5"/>
       <path d="M13.5 6.5h4v4M17.5 6.5l-3.5 3.5"/>
     </symbol>
+    <!-- Win+Tab (Task View): the four-pane Windows logo, filled so it stays
+         legible at the 16 px chip size. -->
+    <symbol id="i-win-tab" viewBox="0 0 24 24">
+      <rect x="3" y="4" width="8" height="7" rx="1" fill="currentColor" stroke="none"/>
+      <rect x="13" y="4" width="8" height="7" rx="1" fill="currentColor" stroke="none"/>
+      <rect x="3" y="13" width="8" height="7" rx="1" fill="currentColor" stroke="none"/>
+      <rect x="13" y="13" width="8" height="7" rx="1" fill="currentColor" stroke="none"/>
+    </symbol>
   </svg>
 
   <!-- Access code screen: shown when there is no token or the API returns 401. -->
@@ -317,6 +325,11 @@
               <svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg>
               Alt+Tab
             </button>
+            <button id="win-tab" class="chip" type="button" data-action="win_tab"
+                    aria-label="Task view (Win+Tab)" title="Task view (Win+Tab)">
+              <svg class="icon" aria-hidden="true"><use href="#i-win-tab"/></svg>
+              Win+Tab
+            </button>
             <span id="trackpad-hint" class="trackpad-hint" aria-hidden="true">Drag to move · tap to click · two fingers to scroll</span>
           </div>
           <!-- Cursor map fed by /api/status "cursor"; hidden if the server does
@@ -487,12 +500,17 @@
               <svg class="icon" aria-hidden="true"><use href="#i-help"/></svg>
             </button>
           </div>
-          <!-- Alt+Tab overlay button: available in normal view and fullscreen. -->
+          <!-- Alt+Tab / Win+Tab overlay buttons: available in normal view and fullscreen. -->
           <div class="mirror-alt-tab">
             <button id="mirror-alt-tab" class="mirror-overlay-button" type="button"
                     data-action="alt_tab" aria-label="Switch window (Alt+Tab)"
                     title="Switch window (Alt+Tab)">
               <svg class="icon" aria-hidden="true"><use href="#i-swap"/></svg>
+            </button>
+            <button id="mirror-win-tab" class="mirror-overlay-button" type="button"
+                    data-action="win_tab" aria-label="Task view (Win+Tab)"
+                    title="Task view (Win+Tab)">
+              <svg class="icon" aria-hidden="true"><use href="#i-win-tab"/></svg>
             </button>
           </div>
         </div>
