@@ -43,7 +43,7 @@ try:
 except ImportError:  # without Pillow everything still works, just slower
     _PIL_IMAGE = None
 
-VERSION = "1.24"
+VERSION = "1.25"
 IS_WINDOWS = os.name == "nt"
 
 # When frozen with PyInstaller, data files live in the temporary bundle folder
@@ -114,7 +114,7 @@ AVAILABLE_ACTIONS = [
     "move_mouse", "scroll", "scroll_start", "scroll_stop",
     "click", "double_click", "mouse_down", "mouse_up",
     "move_mouse_at", "click_at", "mouse_down_at", "mouse_up_at",
-    "key", "alt_tab", "type_text", "set_edit",
+    "key", "alt_tab", "win_tab", "type_text", "set_edit",
 ]
 
 # Pointer actions: the touch pad and the mirror send many per second, so they
@@ -645,6 +645,14 @@ if IS_WINDOWS:
         _press_vk(0x09)
         _user32.SendInput(1, ctypes.byref(release), ctypes.sizeof(INPUT))
 
+    def _win_tab() -> None:
+        """Open Windows Task View: hold the Windows key, tap Tab, release it."""
+        hold = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(0x5B, 0, 0, 0, 0)))
+        release = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(0x5B, 0, 0x0002, 0, 0)))
+        _user32.SendInput(1, ctypes.byref(hold), ctypes.sizeof(INPUT))
+        _press_vk(0x09)
+        _user32.SendInput(1, ctypes.byref(release), ctypes.sizeof(INPUT))
+
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
         _user32.mouse_event(flags, dx, dy, data, 0)
 
@@ -697,6 +705,9 @@ else:  # pragma: no cover - the project is Windows-only
         raise OSError("Windows only")
 
     def _alt_tab() -> None:
+        raise OSError("Windows only")
+
+    def _win_tab() -> None:
         raise OSError("Windows only")
 
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
@@ -1490,6 +1501,11 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
             return {"message": "[dry-run] alt+tab"}
         _alt_tab()
         return {"message": "alt+tab"}
+    if action == "win_tab":
+        if is_dry_run():
+            return {"message": "[dry-run] win+tab"}
+        _win_tab()
+        return {"message": "win+tab"}
     if action == "set_edit":
         text = data.get("text")
         if not isinstance(text, str):

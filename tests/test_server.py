@@ -670,6 +670,13 @@ class TestStream(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("dry-run", data["message"])
 
+    def test_win_tab_action(self):
+        """v1.25: the phone can open Windows Task View with Win+Tab."""
+        self.assertIn("win_tab", server.AVAILABLE_ACTIONS)
+        status, data = self.s.action("win_tab")
+        self.assertEqual(status, 200)
+        self.assertIn("dry-run", data["message"])
+
     def test_absolute_actions(self):
         available = len(server.monitor_regions())
         if available == 0:
