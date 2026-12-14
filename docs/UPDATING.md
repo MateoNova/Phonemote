@@ -108,6 +108,16 @@ files is enough. After a large version jump, run the task once manually to confi
 A short in-repo summary of what changed. The GitHub release notes carry the full detail for every
 version.
 
+- **1.28**: mirror performance: the phone paints on a `<canvas>` with `createImageBitmap` (JPEG decode
+  off the main thread), the HTTP fallback no longer waits a fixed 120 ms between frames (it asks for the
+  next one as soon as the previous is painted), and the adaptive controller now also lowers the frame
+  width (down to 640 px) and the requested fps (down to 15) before settling, climbing back when the
+  link recovers. The WebSocket skips frames while the socket is busy instead of queuing them, so mobile
+  data or Tailscale keep a flat latency instead of drifting behind. `/api/stream` and
+  `/api/mirror/ws` accept a `fps` ceiling (1..60) and `/api/stream` adds `X-Frame-Bytes`. The desktop
+  window footer now has **Settings**, **Web UI**, **Help** and **GitHub** links, extra profile links
+  come from the new `links` list in `config.json`, and the web UI accepts `&tab=` (`power`, `screen`,
+  `mirror`, `apps`, `settings`) to open a tab directly. Same exe and installer: just update.
 - **1.27**: **away mode**: a new card in the desktop window with an on/off switch, the away link, a
   **Copy away link** button and its own QR code. While `away_mode` is off (the default), clients from
   outside the local network are refused with `403` before the token check — only `GET /api/health`
