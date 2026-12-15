@@ -56,10 +56,15 @@ $ConfigPath = Join-Path $ScriptDir 'config.json'
 $CurrentUser = "$env:USERDOMAIN\$env:USERNAME"
 
 # -- Small output helpers ---------------------------------------------------
+# Print an informational message.
 function Write-Info($Message) { Write-Host "  $Message" }
+# Print a progress step.
 function Write-Step($Message) { Write-Host "  -> $Message" }
+# Print a success message in green.
 function Write-Ok($Message) { Write-Host "  [OK] $Message" -ForegroundColor Green }
+# Print a warning message in yellow.
 function Write-Warn($Message) { Write-Host "  [!] $Message" -ForegroundColor Yellow }
+# Print an error in red and exit with code 1.
 function Fail($Message) {
     Write-Host ""
     Write-Host "  [ERROR] $Message" -ForegroundColor Red
@@ -69,6 +74,7 @@ function Fail($Message) {
 
 # -- Utility functions --------------------------------------------------------
 
+# Return $true when Python 3.12 is available through the "py" launcher.
 function Test-Python312 {
     $py = Get-Command py -ErrorAction SilentlyContinue
     if (-not $py) { return $false }
@@ -76,6 +82,7 @@ function Test-Python312 {
     return ($LASTEXITCODE -eq 0)
 }
 
+# Return the "Phonemote" scheduled task, or $null when it does not exist.
 function Get-PhonemoteTask {
     Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 }

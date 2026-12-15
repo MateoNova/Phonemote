@@ -37,6 +37,7 @@ AWAY_QR_SIZE = 150
 
 
 def _local_url(cfg: dict, port: int) -> str:
+    """Build the local phone URL, embedding the auth token as a query arg."""
     token = str(cfg.get("token") or "")
     return f"http://127.0.0.1:{port}/?t={token}"
 
@@ -63,8 +64,20 @@ def _draw_qr(canvas, text: str) -> None:
 
 
 class _Window:
+    """The tkinter desktop window: phone link, QR codes, update banner, tray."""
+
     def __init__(self, root, server, cfg: dict, port: int, version: str,
                  background: bool = False) -> None:
+        """Build the window and schedule the background refresh timers.
+
+        Args:
+            root: The tkinter root window.
+            server: The running HTTP server (source of config and state).
+            cfg: The ``config.json`` settings dictionary.
+            port: The HTTP server's listen port.
+            version: The app version string shown in the title bar.
+            background: When true, start hidden (only the tray icon shows).
+        """
         self.root = root
         self.server = server
         self.cfg = cfg
@@ -91,6 +104,7 @@ class _Window:
 
     # -- layout -------------------------------------------------------------
     def _build(self) -> None:
+        """Construct and lay out every widget in the window."""
         root = self.root
         root.title(f"Phonemote v{self.version}")
         root.configure(bg=BG)
@@ -250,6 +264,7 @@ class _Window:
         self._center()
 
     def _center(self) -> None:
+        """Place the window horizontally centered, in the top third vertically."""
         self.root.update_idletasks()
         width = max(self.root.winfo_width(), self.root.winfo_reqwidth(), WINDOW_WIDTH)
         height = max(self.root.winfo_height(), self.root.winfo_reqheight())
@@ -291,17 +306,20 @@ class _Window:
 
     # -- widget helpers -----------------------------------------------------
     def _frame(self, parent, padx: int = 0, pady: int = 0):
+        """Build a dark-background frame with optional inner padding."""
         frame = _tk_frame(parent, bg=BG, padx=padx, pady=pady)
         return frame
 
     def _label(self, parent, text: str, size: int = 10, bold: bool = False,
                color: str = FG):
+        """Build a left-anchored label using the app's font and colors."""
         weight = "bold" if bold else "normal"
         return _tk_label(parent, text=text, fg=color, bg=BG,
                          font=(FONT, size, weight), anchor="w")
 
     def _button(self, parent, text: str, command, accent: bool = False,
                 danger: bool = False):
+        """Build a flat button; ``accent`` and ``danger`` choose the colors."""
         if accent:
             background, foreground = ACCENT, "#0d1117"
         elif danger:
@@ -315,6 +333,7 @@ class _Window:
         return button
 
     def _link(self, parent, text: str, command):
+        """Build a clickable accent-colored label that runs ``command``."""
         label = _tk_label(parent, text=text, fg=ACCENT, bg=BG,
                           font=(FONT, 9), anchor="w", cursor="hand2")
         label.bind("<Button-1>", lambda _e: command())
@@ -322,7 +341,11 @@ class _Window:
 
     # -- updates ------------------------------------------------------------
     def manual_check(self) -> None:
-        """Ask GitHub for the newest release without blocking the window."""
+        """Ask the update checker for a newer release right now.
+
+        Runs the check in a background thread so the window stays responsive,
+        then polls ``_await_check`` on the tkinter main thread.
+        """
         if self._checking:
             return
         self._checking = True
@@ -330,6 +353,7 @@ class _Window:
         self.update_status.configure(text="Checking...", fg=DIM)
 
         def worker() -> None:
+            """Run the check off the UI thread and signal completion."""
             try:
                 self.server.updates.check(force=True)
             except Exception:  # noqa: BLE001 - best effort only
@@ -347,6 +371,7 @@ class _Window:
         self._after_check()
 
     def _after_check(self) -> None:
+        """Render the check result and show the up-to-date or available state."""
         self._checking = False
         info = self.server.updates.snapshot()
         self._render_update(info)
@@ -357,6 +382,7 @@ class _Window:
             self.root.after(5000, self._clear_status)
 
     def _clear_status(self) -> None:
+        """Blank the "You're up to date" text once it is no longer needed."""
         if not self._checking:
             self.update_status.configure(text="", fg=DIM)
 
@@ -371,6 +397,7 @@ class _Window:
         self.root.after(2000, self._poll_updates)
 
     def _render_update(self, info: dict) -> None:
+        """Show or hide the update banner and toast from a checker snapshot."""
         self._update_state = info
         latest = str(info.get("latest") or "")
         available = bool(info.get("available")) and bool(latest)
@@ -392,6 +419,7 @@ class _Window:
             self._show_toast(latest)
 
     def open_release(self) -> None:
+        """Open the release page for the latest known version in the browser."""
         url = str(self._update_state.get("url") or "")
         if not url:
             from updates import DEFAULT_REPO  # local import: no cycle at import time
@@ -430,6 +458,7 @@ class _Window:
         self._link(inside, "Open the download page", self.open_release).pack(anchor="w")
 
         def bind_click(widget) -> None:
+            """Make every widget in the toast open the release page on click."""
             widget.bind("<Button-1>", lambda _e: self.open_release())
             for child in widget.winfo_children():
                 bind_click(child)
@@ -443,6 +472,7 @@ class _Window:
             pass
 
     def close_toast(self) -> None:
+        """Destroy the update toast if one is currently shown."""
         toast, self._toast = self._toast, None
         if toast is not None:
             try:
@@ -452,18 +482,21 @@ class _Window:
 
     # -- actions ------------------------------------------------------------
     def _select_url(self) -> None:
+        """Select the whole phone link so clicking it makes it easy to copy."""
         try:
             self.entry.selection_range(0, "end")
         except Exception:  # noqa: BLE001
             pass
 
     def copy_link(self) -> None:
+        """Copy the phone link to the clipboard and show brief feedback."""
         self.root.clipboard_clear()
         self.root.clipboard_append(self.url)
         self.feedback.configure(text="Copied")
         self.root.after(1800, lambda: self.feedback.configure(text=""))
 
     def open_browser(self) -> None:
+        """Open the phone page in the default browser."""
         webbrowser.open(self.url)
 
     def open_settings(self) -> None:
@@ -475,9 +508,11 @@ class _Window:
         webbrowser.open(self._repo_url() + "#troubleshooting")
 
     def open_github(self) -> None:
+        """Open the project's GitHub page in the default browser."""
         webbrowser.open(self._repo_url())
 
     def _repo_url(self) -> str:
+        """Return the GitHub repository URL from config or the default repo."""
         from updates import DEFAULT_REPO  # local import: no cycle at import time
         repo = str(self.cfg.get("update_repo") or DEFAULT_REPO)
         return f"https://github.com/{repo}"
@@ -562,6 +597,7 @@ class _Window:
         self._render_away(self.server.away_state(force=True))
 
     def copy_away(self) -> None:
+        """Copy the away-mode link to the clipboard, or explain there is none."""
         url = str(self.server.away_state().get("url") or "")
         if not url:
             self.away_hint.configure(text="There is no away link yet.", fg=WARN)
@@ -610,6 +646,7 @@ class _Window:
                 traceback.print_exc()
 
     def _refresh_tray_tooltip(self) -> None:
+        """Update the tray tooltip with the number of connected phones."""
         tray = getattr(self, "_tray", None)
         if tray is not None:
             try:
@@ -627,9 +664,11 @@ class _Window:
         self.root.after(5000, self._refresh_tray_tooltip)
 
     def hide(self) -> None:
+        """Withdraw the window but keep the server running."""
         self.root.withdraw()
 
     def show(self) -> None:
+        """Bring the window back to the front and give it focus."""
         self.root.deiconify()
         self.root.lift()
         try:
@@ -638,6 +677,7 @@ class _Window:
             pass
 
     def quit(self) -> None:
+        """Stop the tray, push watcher and server, then close the window."""
         root = self.root
         root.withdraw()
         server = self.server
@@ -650,6 +690,7 @@ class _Window:
             self._tray = None
 
         def stop() -> None:
+            """Shut the server and push watcher down off the UI thread."""
             try:
                 server.push.stop()
             except Exception:  # noqa: BLE001
@@ -668,11 +709,13 @@ class _Window:
 
 
 def _monitor_modules():
+    """Return the monitor layout, used only for the window subtitle."""
     from server import monitor_regions  # local import: only used for a label
     return monitor_regions()
 
 
 def _tk_imports():
+    """Import tkinter lazily so the module loads on headless systems."""
     import tkinter as tk
     return tk
 
@@ -684,6 +727,7 @@ def run(server, cfg: dict, port: int, version: str, background: bool = False) ->
     requests: queue.Queue[bool] = queue.Queue()
 
     def request_show() -> None:
+        """Signal (from another thread) that the window should be shown."""
         requests.put(True)
 
     # The HTTP handler (another thread) calls this; the queue keeps tkinter on
@@ -693,6 +737,7 @@ def run(server, cfg: dict, port: int, version: str, background: bool = False) ->
     window = _Window(root, server, cfg, port, version, background=background)
 
     def poll() -> None:
+        """Drain show-requests from the queue on the tkinter main thread."""
         try:
             while True:
                 requests.get_nowait()
@@ -742,20 +787,25 @@ def request_show(port: int, timeout: float = 2.0) -> str:
 # tkinter is imported lazily so this module stays importable on systems without
 # a display; the tiny wrappers below keep the widget construction readable.
 def _tk_frame(parent, **kwargs):
+    """Build a tkinter ``Frame`` via the lazy import."""
     return _tk_imports().Frame(parent, **kwargs)
 
 
 def _tk_label(parent, **kwargs):
+    """Build a tkinter ``Label`` via the lazy import."""
     return _tk_imports().Label(parent, **kwargs)
 
 
 def _tk_button(parent, **kwargs):
+    """Build a tkinter ``Button`` via the lazy import."""
     return _tk_imports().Button(parent, **kwargs)
 
 
 def _tk_canvas(parent, **kwargs):
+    """Build a tkinter ``Canvas`` via the lazy import."""
     return _tk_imports().Canvas(parent, **kwargs)
 
 
 def _tk_entry(parent, **kwargs):
+    """Build a tkinter ``Entry`` via the lazy import."""
     return _tk_imports().Entry(parent, **kwargs)

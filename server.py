@@ -184,10 +184,12 @@ DEFAULT_APPS = [
 # ---------------------------------------------------------------------------
 
 def now_iso() -> str:
+    """Return the current local time as an ISO 8601 string (second precision)."""
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def is_dry_run() -> bool:
+    """True when MANDO_DRY_RUN is set (actions are simulated, not executed)."""
     return os.environ.get("MANDO_DRY_RUN", "").strip() in ("1", "true", "yes")
 
 
@@ -236,6 +238,7 @@ def start_smooth_scroll(direction: int, speed: int) -> dict:
         _SMOOTH.update({"stop": stop, "frames": 0, "units": 0, "started": started})
 
     def loop() -> None:
+        """Emit wheel events at the requested rate until stopped or timed out."""
         carry = 0.0
         previous = time.monotonic()
         try:
@@ -401,6 +404,14 @@ def run_command(args: list[str], timeout: float = 30.0) -> subprocess.CompletedP
 # ---------------------------------------------------------------------------
 
 def default_apps() -> list[dict]:
+    """Detect which of the built-in apps are installed on this machine.
+
+    Iterates DEFAULT_APPS and keeps the first existing path per app, so the UI
+    only offers apps actually available here.
+
+    Returns:
+        A list of dicts with ``id``, ``name`` and ``path`` keys.
+    """
     apps = []
     for ident, name, paths in DEFAULT_APPS:
         for path in paths:
@@ -415,6 +426,11 @@ def default_apps() -> list[dict]:
 
 
 def default_config() -> dict:
+    """Return the config defaults, including a fresh random access token.
+
+    Returns:
+        The default configuration as a dict.
+    """
     return {
         "host": "0.0.0.0",
         "port": 8765,
@@ -537,10 +553,23 @@ class AuditLog:
     """Action log in mando.log, with simple rotation at 1 MB."""
 
     def __init__(self, path: Path = LOG_PATH) -> None:
+        """Create the audit log writing to ``path``.
+
+        Args:
+            path: The log file path (default LOG_PATH).
+        """
         self.path = path
         self._lock = threading.Lock()
 
     def record(self, ip: str, action: str, ok: bool, detail: str = "") -> None:
+        """Append one tab-separated line to the log, rotating at 1 MB.
+
+        Args:
+            ip: The client address that triggered the action.
+            action: The action name (or route) being logged.
+            ok: True for success, False for a failure.
+            detail: Extra message, newlines removed and truncated to 300 chars.
+        """
         line = "{}\t{}\t{}\t{}\t{}\n".format(
             now_iso(), ip, action, "OK" if ok else "ERROR", detail.replace("\n", " ")[:300]
         )
@@ -568,6 +597,8 @@ AUDIT = AuditLog()
 # ---------------------------------------------------------------------------
 
 class SYSTEM_POWER_STATUS(ctypes.Structure):
+    """Win32 SYSTEM_POWER_STATUS: AC line, battery flag and charge level."""
+
     _fields_ = [
         ("ACLineStatus", ctypes.c_byte),
         ("BatteryFlag", ctypes.c_byte),
@@ -579,6 +610,12 @@ class SYSTEM_POWER_STATUS(ctypes.Structure):
 
 
 def power_info() -> dict:
+    """Report AC/battery status via Win32 GetSystemPowerStatus.
+
+    Returns:
+        A dict with ``ac_connected``, ``battery_pct`` and ``charging``; each is
+        None when unknown or when not running on Windows.
+    """
     if not IS_WINDOWS:
         return {"ac_connected": None, "battery_pct": None, "charging": None}
     try:
@@ -597,6 +634,7 @@ def power_info() -> dict:
 
 
 def uptime_seconds() -> int | None:
+    """Return the Windows uptime in seconds, or None when unavailable."""
     if not IS_WINDOWS:
         return None
     try:
@@ -630,6 +668,7 @@ def wifi_ssid() -> str | None:
 
 
 def has_internet() -> bool:
+    """True when a TCP connection to 1.1.1.1:53 succeeds, cached for 15 s."""
     if time.time() - _ONLINE_CACHE["t"] < 15:
         return _ONLINE_CACHE["value"]
     alive = False
@@ -643,6 +682,7 @@ def has_internet() -> bool:
 
 
 def _enumerate_windows() -> list[str]:
+    """List the titles of visible top-level windows (up to 12, noise filtered)."""
     if not IS_WINDOWS:
         return []
     user32 = ctypes.windll.user32
@@ -657,6 +697,7 @@ def _enumerate_windows() -> list[str]:
     }
 
     def cb(hwnd, _lparam):
+        """EnumWindows callback: collect the title of each visible top window."""
         try:
             if not user32.IsWindowVisible(hwnd):
                 return True
@@ -681,6 +722,16 @@ def _enumerate_windows() -> list[str]:
 
 def full_status(cfg: dict, power_state: "PowerState",
                 update_checker: "updates.UpdateChecker | None" = None) -> dict:
+    """Assemble the /api/status payload from every subsystem.
+
+    Args:
+        cfg: The loaded config dict.
+        power_state: The PowerState tracking a pending shutdown/restart.
+        update_checker: The update checker, or None when updates are disabled.
+
+    Returns:
+        The full status dict sent to the phone.
+    """
     data = {
         "ok": True,
         "version": VERSION,
@@ -714,16 +765,24 @@ class PowerState:
     """Remembers whether a shutdown/restart is scheduled and when it expires."""
 
     def __init__(self) -> None:
+        """Create the state with no pending shutdown/restart."""
         self._lock = threading.Lock()
         self.pending: str | None = None
         self._deadline: float = 0.0
 
     def schedule(self, kind: str, seconds: int) -> None:
+        """Record a pending ``kind`` that expires after ``seconds``.
+
+        Args:
+            kind: The action name ("shutdown" or "restart").
+            seconds: Countdown length before the action fires.
+        """
         with self._lock:
             self.pending = kind
             self._deadline = time.time() + seconds
 
     def cancel(self) -> bool:
+        """Clear any pending action; returns True when one was scheduled."""
         with self._lock:
             existed = self.pending is not None
             self.pending = None
@@ -731,12 +790,14 @@ class PowerState:
             return existed
 
     def seconds_left(self) -> int | None:
+        """Seconds until the pending action fires, or None when nothing is pending."""
         with self._lock:
             if self.pending is None:
                 return None
             return max(0, int(round(self._deadline - time.time())))
 
     def clear_if_expired(self) -> None:
+        """Drop the pending action once its deadline passed by more than 5 s."""
         with self._lock:
             if self.pending is not None and time.time() > self._deadline + 5:
                 self.pending = None
@@ -750,6 +811,8 @@ if IS_WINDOWS:
     ULONG_PTR = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
 
     class KEYBDINPUT(ctypes.Structure):
+        """Win32 KEYBDINPUT: one synthesized keyboard event for SendInput."""
+
         _fields_ = [
             ("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
             ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
@@ -757,6 +820,8 @@ if IS_WINDOWS:
         ]
 
     class MOUSEINPUT(ctypes.Structure):
+        """Win32 MOUSEINPUT: one synthesized mouse event for SendInput."""
+
         _fields_ = [
             ("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
             ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
@@ -764,12 +829,18 @@ if IS_WINDOWS:
         ]
 
     class HARDWAREINPUT(ctypes.Structure):
+        """Win32 HARDWAREINPUT: a non-keyboard/mouse input message."""
+
         _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
 
     class _INPUT_UNION(ctypes.Union):
+        """Overlay of the three input payloads inside a Win32 INPUT record."""
+
         _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
 
     class INPUT(ctypes.Structure):
+        """Win32 INPUT: a single event passed to SendInput (keyboard/mouse/hardware)."""
+
         _fields_ = [("type", wintypes.DWORD), ("union", _INPUT_UNION)]
 
     _user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -777,6 +848,7 @@ if IS_WINDOWS:
     _user32.SendInput.restype = wintypes.UINT
 
     def _press_vk(vk: int) -> None:
+        """Tap a virtual-key code once (key-down then key-up)."""
         down = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, 0, 0, 0)))
         up = INPUT(type=1, union=_INPUT_UNION(ki=KEYBDINPUT(vk, 0, 0x0002, 0, 0)))
         _user32.SendInput(1, ctypes.byref(down), ctypes.sizeof(INPUT))
@@ -808,6 +880,7 @@ if IS_WINDOWS:
         _user32.SendInput(1, ctypes.byref(release), ctypes.sizeof(INPUT))
 
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
+        """Inject one low-level mouse event (move, button, wheel)."""
         _user32.mouse_event(flags, dx, dy, data, 0)
 
     def _wheel(notches: int) -> None:
@@ -824,10 +897,12 @@ if IS_WINDOWS:
         _user32.SendInput(1, ctypes.byref(movement), ctypes.sizeof(INPUT))
 
     def _move_cursor_abs(x: int, y: int) -> None:
+        """Move the cursor to absolute screen coordinates."""
         if not _user32.SetCursorPos(int(x), int(y)):
             raise OSError("could not move the cursor")
 
     def _move_cursor_relative(dx: int, dy: int) -> None:
+        """Move the cursor by a delta from its current position."""
         point = wintypes.POINT()
         if not _user32.GetCursorPos(ctypes.byref(point)):
             raise OSError("could not read the cursor position")
@@ -843,6 +918,7 @@ if IS_WINDOWS:
         return {"x": int(point.x), "y": int(point.y)}
 
     def _type_text(text: str) -> None:
+        """Type text using SendInput unicode key events (BMP characters only)."""
         for character in text:
             code = ord(character)
             if code > 0xFFFF:
@@ -853,36 +929,47 @@ if IS_WINDOWS:
             _user32.SendInput(1, ctypes.byref(up), ctypes.sizeof(INPUT))
 else:  # pragma: no cover - the project is Windows-only
     def _press_vk(vk: int) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _press_combo(vk: int, modifier: str) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _alt_tab() -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _win_tab() -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _mouse_event(flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _wheel(notches: int) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _wheel_units(units: int) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _move_cursor_abs(x: int, y: int) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def _move_cursor_relative(dx: int, dy: int) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
     def read_cursor() -> dict:
+        """Return the dry-run cursor position (no real desktop on other OSes)."""
         return {"x": int(_DRY_CURSOR["x"]), "y": int(_DRY_CURSOR["y"])}
 
     def _type_text(text: str) -> None:
+        """Stub for non-Windows platforms."""
         raise OSError("Windows only")
 
 
@@ -891,6 +978,8 @@ else:  # pragma: no cover - the project is Windows-only
 # ---------------------------------------------------------------------------
 
 class RECT(ctypes.Structure):
+    """Win32 RECT: a rectangle's left/top/right/bottom coordinates."""
+
     _fields_ = [
         ("left", wintypes.LONG), ("top", wintypes.LONG),
         ("right", wintypes.LONG), ("bottom", wintypes.LONG),
@@ -898,6 +987,8 @@ class RECT(ctypes.Structure):
 
 
 class MONITORINFO(ctypes.Structure):
+    """Win32 MONITORINFO: a monitor's bounds plus its work area and flags."""
+
     _fields_ = [
         ("cbSize", wintypes.DWORD), ("rcMonitor", RECT),
         ("rcWork", RECT), ("dwFlags", wintypes.DWORD),
@@ -942,6 +1033,7 @@ def monitor_regions() -> list[dict]:
     seen: list[dict] = []
 
     def cb(hmon, _hdc, _lprc, _lparam):
+        """EnumDisplayMonitors callback: record each monitor's rectangle."""
         info = MONITORINFO()
         info.cbSize = ctypes.sizeof(MONITORINFO)
         if user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
@@ -969,6 +1061,17 @@ def monitor_regions() -> list[dict]:
 
 
 def _monitor_region(monitor: int) -> tuple[int, int, int, int]:
+    """Return (x, y, width, height) of one monitor by 1-based index.
+
+    Args:
+        monitor: The 1-based monitor index.
+
+    Returns:
+        A (x, y, width, height) tuple in virtual-screen pixels.
+
+    Raises:
+        ActionError: When the monitor index does not exist.
+    """
     monitors = monitor_regions()
     if not (1 <= monitor <= len(monitors)):
         raise ActionError(f"monitor does not exist (there are {len(monitors)})")
@@ -994,6 +1097,8 @@ def _clamp_dry_cursor() -> None:
 # ---------------------------------------------------------------------------
 
 class BITMAPINFOHEADER(ctypes.Structure):
+    """Win32 BITMAPINFOHEADER: the header of a DIB (size, dimensions, format)."""
+
     _fields_ = [
         ("biSize", wintypes.DWORD), ("biWidth", wintypes.LONG), ("biHeight", wintypes.LONG),
         ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD),
@@ -1004,10 +1109,13 @@ class BITMAPINFOHEADER(ctypes.Structure):
 
 
 class BITMAPINFO(ctypes.Structure):
+    """Win32 BITMAPINFO: a BITMAPINFOHEADER plus a small color table."""
+
     _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
 
 
 def _png_chunk(kind: bytes, data: bytes) -> bytes:
+    """Build one PNG chunk (length + type + data + CRC32)."""
     import struct
 
     return (struct.pack(">I", len(data)) + kind + data
@@ -1186,6 +1294,15 @@ class FrameProducer(threading.Thread):
 
     def __init__(self, server: "PhonemoteServer", monitor, width: int,
                  quality: int, fmt: str) -> None:
+        """Capture frames in the background at the configured frame rate.
+
+        Args:
+            server: The owning PhonemoteServer (for config).
+            monitor: The monitor index to capture, or None for the whole desktop.
+            width: Maximum frame width in pixels.
+            quality: JPEG quality (ignored for PNG).
+            fmt: Output format: "auto", "jpeg" or "png".
+        """
         super().__init__(daemon=True, name=f"stream-{monitor}-{width}x{quality}")
         self.server = server
         self.monitor = monitor
@@ -1205,14 +1322,17 @@ class FrameProducer(threading.Thread):
         self._used = time.monotonic()
 
     def touch(self) -> None:
+        """Mark the producer as recently used so it does not go idle."""
         self._used = time.monotonic()
 
     def stop(self) -> None:
+        """Signal the capture loop to halt and wake any waiter."""
         self._halt.set()
         with self._cond:
             self._cond.notify_all()
 
     def run(self) -> None:
+        """Grab frames in a loop until stopped or idle, publishing each one."""
         while not self._halt.is_set():
             # Nobody asked for frames for a while: free the CPU.
             if time.monotonic() - self._used > FrameProducers.IDLE_SECONDS:
@@ -1286,11 +1406,24 @@ class FrameProducers:
     IDLE_SECONDS = 5.0
 
     def __init__(self) -> None:
+        """Create the registry with no active producers."""
         self._lock = threading.Lock()
         self._items: dict[tuple, FrameProducer] = {}
 
     def frame(self, server: "PhonemoteServer", monitor, width: int,
               quality: int, fmt: str) -> FrameProducer:
+        """Return the (possibly reused) producer for a settings combo, touched.
+
+        Args:
+            server: The owning PhonemoteServer.
+            monitor: The monitor index or None for the whole desktop.
+            width: Maximum frame width in pixels.
+            quality: JPEG quality (ignored for PNG).
+            fmt: Output format: "auto", "jpeg" or "png".
+
+        Returns:
+            A running FrameProducer for these exact settings.
+        """
         key = (monitor, width, quality, fmt)
         with self._lock:
             for old_key, old in list(self._items.items()):
@@ -1305,6 +1438,7 @@ class FrameProducers:
             return producer
 
     def stop(self) -> None:
+        """Stop every producer and clear the registry."""
         with self._lock:
             items = list(self._items.values())
             self._items.clear()
@@ -1317,6 +1451,7 @@ _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 def ws_accept_key(client_key: str) -> str:
+    """Compute the Sec-WebSocket-Accept value for a client handshake key."""
     digest = hashlib.sha1((client_key + _WS_GUID).encode("ascii")).digest()
     return base64.b64encode(digest).decode("ascii")
 
@@ -1365,6 +1500,7 @@ $bmp.Dispose()
 
 
 def _powershell_screenshot() -> bytes:
+    """Capture the screen through PowerShell (fallback when GDI capture fails)."""
     result = subprocess.run(
         ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
          "-Command", _CAPTURE_SCRIPT],
@@ -1401,13 +1537,22 @@ def screenshot_png(monitor: int | None = None, width: int = 1600) -> bytes:
 # ---------------------------------------------------------------------------
 
 class ActionError(Exception):
+    """An action failed with a user-facing message and an HTTP status code."""
+
     def __init__(self, message: str, code: int = 400) -> None:
+        """Create the error.
+
+        Args:
+            message: The user-facing error message.
+            code: The HTTP status code to return (default 400).
+        """
         super().__init__(message)
         self.message = message
         self.code = code
 
 
 def _int_clamped(value, minimum: int, maximum: int, default: int) -> int:
+    """Coerce a value to an int clamped to [minimum, maximum], else default."""
     try:
         n = int(value)
     except (TypeError, ValueError):
@@ -1416,6 +1561,16 @@ def _int_clamped(value, minimum: int, maximum: int, default: int) -> int:
 
 
 def _url_allowed(url: str, domains: list[str]) -> bool:
+    """True when the URL is http/https and matches the allowed-domain allowlist.
+
+    Args:
+        url: The URL to open.
+        domains: Allowed host patterns (exact or ``*.example.com``); an empty
+            list allows any http/https URL.
+
+    Returns:
+        True when the URL may be opened.
+    """
     try:
         parts = urllib.parse.urlsplit(url)
     except ValueError:
@@ -1458,6 +1613,17 @@ def _absolute_position(data: dict) -> tuple[int, int]:
 
 
 def media_action(key: str) -> str:
+    """Send a media key (play/pause, next, volume, ...) or raise ActionError.
+
+    Args:
+        key: A key from MEDIA_KEYS.
+
+    Returns:
+        A human-readable message.
+
+    Raises:
+        ActionError: When the key is unknown.
+    """
     vk = MEDIA_KEYS.get(key)
     if vk is None:
         raise ActionError(f"unknown media key: {key}")
@@ -1468,6 +1634,18 @@ def media_action(key: str) -> str:
 
 
 def open_url_action(url: str, domains: list[str]) -> str:
+    """Open a URL in the default browser after checking the allowlist.
+
+    Args:
+        url: The URL to open.
+        domains: Allowed host patterns; see _url_allowed.
+
+    Returns:
+        A human-readable message.
+
+    Raises:
+        ActionError: When the URL is missing or not allowed.
+    """
     if not isinstance(url, str) or not url.strip():
         raise ActionError("missing url")
     url = url.strip()
@@ -1480,6 +1658,18 @@ def open_url_action(url: str, domains: list[str]) -> str:
 
 
 def open_app_action(ident: str, apps: list[dict]) -> str:
+    """Launch a configured app by id (detached, no console window).
+
+    Args:
+        ident: The app id from the config.
+        apps: The configured apps list.
+
+    Returns:
+        A human-readable message.
+
+    Raises:
+        ActionError: When the app is unknown or its executable is missing.
+    """
     app = next((a for a in apps if a.get("id") == ident), None)
     if app is None:
         raise ActionError(f"unknown app: {ident} (check 'apps' in config.json)")
@@ -1510,6 +1700,24 @@ def open_app_action(ident: str, apps: list[dict]) -> str:
 
 
 def power_action(action: str, cfg: dict, power_state: PowerState, data: dict) -> str:
+    """Run a power action (shutdown/restart/sleep/lock/sign out).
+
+    Enforces safe mode and the confirm flag, schedules a timed shutdown/restart
+    and falls back to hibernate when suspend is unavailable.
+
+    Args:
+        action: The power action name.
+        cfg: The loaded config dict.
+        power_state: The PowerState tracking a pending shutdown/restart.
+        data: The action request body.
+
+    Returns:
+        A human-readable message.
+
+    Raises:
+        ActionError: When safe mode blocks the action, confirm is missing, or
+            the action is unknown.
+    """
     if cfg.get("safe_mode"):
         raise ActionError("safe mode is active: power action blocked", 403)
     confirmed = data.get("confirm") is True
@@ -1727,11 +1935,21 @@ def execute_action(action: str, data: dict, cfg: dict, power_state: PowerState,
 # ---------------------------------------------------------------------------
 
 class PhonemoteServer(ThreadingHTTPServer):
+    """The HTTP server: owns config, power state, updates, limits and streams."""
+
     daemon_threads = True
     allow_reuse_address = True
 
     def __init__(self, address, handler, cfg: dict,
                  config_path: Path = CONFIG_PATH) -> None:
+        """Bind the server and set up state, update checks and frame producers.
+
+        Args:
+            address: The (host, port) tuple to bind.
+            handler: The request handler class (PhonemoteHandler).
+            cfg: The loaded config dict.
+            config_path: Where to persist config changes (away mode, token).
+        """
         super().__init__(address, handler)
         self.cfg = cfg
         self.config_path = config_path
@@ -1772,6 +1990,7 @@ class PhonemoteServer(ThreadingHTTPServer):
             threading.Thread(target=self._warm_focus, daemon=True).start()
 
     def _warm_focus(self) -> None:
+        """Pre-warm the UIA focus helper in a background thread (best effort)."""
         try:
             if self.focus is not None:
                 self.focus.query()
@@ -1793,6 +2012,7 @@ class PhonemoteServer(ThreadingHTTPServer):
             return None
 
     def server_close(self) -> None:
+        """Stop the producers and focus helper, then close the socket."""
         helper, self.focus = self.focus, None
         self.producers.stop()
         super().server_close()
@@ -1811,6 +2031,7 @@ class PhonemoteServer(ThreadingHTTPServer):
             pass
 
     def _on_push_message(self, message: str) -> None:
+        """Handle a push hint by re-reading the release feed in the background."""
         # The broker message is only a hint; the feed confirms the version.
         threading.Thread(target=self.refresh_updates, daemon=True).start()
 
@@ -1850,11 +2071,21 @@ class PhonemoteServer(ThreadingHTTPServer):
             return True
 
     def clear_bad_tokens(self, ip: str) -> None:
+        """Forget the wrong-token count for an address after a success."""
         with self._limits_lock:
             self._auth_failures.pop(ip, None)
 
     # -- screenshot cached for 1 s (per monitor and size) -------------------
     def screenshot(self, monitor: int | None = None, width: int = 1600) -> bytes:
+        """Return a PNG of the screen, cached for 1 s per monitor and size.
+
+        Args:
+            monitor: The monitor index, or None for the whole desktop.
+            width: Maximum PNG width in pixels.
+
+        Returns:
+            The PNG bytes.
+        """
         key: object = (monitor if monitor is not None else "all", width)
         with self._screenshot_lock:
             entry = self._screenshot_cache.get(key)
@@ -1915,15 +2146,27 @@ class PhonemoteServer(ThreadingHTTPServer):
 
 
 class PhonemoteHandler(BaseHTTPRequestHandler):
+    """Routes HTTP requests to the API, the mirror WebSocket and static files."""
+
     server_version = "Phonemote/" + VERSION
     protocol_version = "HTTP/1.1"
 
     # -- helpers ------------------------------------------------------------
     def log_message(self, format: str, *args) -> None:  # keep the console quiet
+        """Suppress the default per-request stderr logging."""
         pass
 
     def _respond(self, status: int, body: bytes, mime: str,
                  extras: dict | None = None, cache: str = "no-store") -> None:
+        """Send a full response with security headers and (optionally) a body.
+
+        Args:
+            status: The HTTP status code.
+            body: The response body bytes.
+            mime: The Content-Type value.
+            extras: Extra headers to include.
+            cache: The Cache-Control value.
+        """
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
@@ -1940,20 +2183,25 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                 pass
 
     def _if_none_match(self, etag: str) -> bool:
+        """True when the request's If-None-Match matches ``etag`` (or is "*")."""
         header = (self.headers.get("If-None-Match") or "").strip()
         return header in ('"%s"' % etag, etag, "*")
 
     def _json(self, status: int, data: dict) -> None:
+        """Send a JSON response built from a dict."""
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self._respond(status, body, "application/json; charset=utf-8")
 
     def _error(self, code: int, message: str) -> None:
+        """Send a JSON error envelope ({"ok": false, ...})."""
         self._json(code, {"ok": False, "code": code, "error": message})
 
     def _client_ip(self) -> str:
+        """Return the client's IP address, or "?" when unknown."""
         return self.client_address[0] if self.client_address else "?"
 
     def _is_local(self) -> bool:
+        """True when the client is on loopback."""
         return is_loopback(self._client_ip())
 
     def _away_blocked(self, path: str) -> bool:
@@ -1973,13 +2221,16 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         return True
 
     def _query(self) -> dict:
+        """Parse the query string into a dict (last value wins per key)."""
         parts = urllib.parse.urlsplit(self.path)
         return {k: v[-1] for k, v in urllib.parse.parse_qs(parts.query).items()}
 
     def _path(self) -> str:
+        """Return the path component of the request URL."""
         return urllib.parse.urlsplit(self.path).path
 
     def _token_valid(self) -> bool:
+        """True when the request's token matches the configured one (constant time)."""
         expected = str(self.server.cfg.get("token") or "")
         received = self.headers.get("X-Token") or self._query().get("t") or ""
         if not expected:
@@ -1987,6 +2238,15 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         return hmac.compare_digest(received.encode("utf-8"), expected.encode("utf-8"))
 
     def _authorized(self, path: str) -> bool:
+        """Check auth for a route: health and static pass, /api needs a token.
+
+        Args:
+            path: The request path.
+
+        Returns:
+            False (after sending an error) when the request is rejected; True
+            when it may proceed.
+        """
         if path == "/api/health":
             return True
         if not path.startswith("/api/"):
@@ -2002,6 +2262,14 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
     # -- GET ----------------------------------------------------------------
     def _requested_monitor(self) -> int | None:
+        """Parse the monitor query parameter into a 1-based index, or None.
+
+        Returns:
+            The monitor index, or None for the whole desktop.
+
+        Raises:
+            ActionError: When the value is invalid or the monitor does not exist.
+        """
         raw = (self._query().get("monitor") or "").strip().lower()
         if raw in ("", "all", "0"):
             return None
@@ -2015,6 +2283,7 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
         return number
 
     def do_GET(self) -> None:
+        """Dispatch GET requests to the API routes, the mirror WS and static files."""
         path = self._path()
         if self._away_blocked(path):
             return
@@ -2293,6 +2562,7 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
     # -- POST ---------------------------------------------------------------
     def do_POST(self) -> None:
+        """Handle /api/gui/show and /api/action POST requests."""
         path = self._path()
         if self._away_blocked(path):
             return
@@ -2348,6 +2618,7 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
     # -- static files -------------------------------------------------------
     def _serve_static(self, path: str) -> None:
+        """Serve a static file from STATIC_DIR, with ETag, gzip and safe paths."""
         relative = urllib.parse.unquote(path.lstrip("/")) or "index.html"
         if "\x00" in relative:
             self._error(404, "not found")
@@ -2398,6 +2669,7 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
                       cache="public, max-age=300")
 
     def do_HEAD(self) -> None:
+        """Answer HEAD by running do_GET (bodies are suppressed in _respond)."""
         self.do_GET()
 
 
@@ -2407,6 +2679,17 @@ class PhonemoteHandler(BaseHTTPRequestHandler):
 
 def create_server(cfg: dict, host: str | None = None, port: int | None = None,
                   config_path: Path = CONFIG_PATH) -> PhonemoteServer:
+    """Build and return the PhonemoteServer bound to the configured address.
+
+    Args:
+        cfg: The loaded config dict.
+        host: Optional host override.
+        port: Optional port override.
+        config_path: Where config changes are persisted.
+
+    Returns:
+        A new PhonemoteServer.
+    """
     return PhonemoteServer(
         (host or str(cfg.get("host", "0.0.0.0")), int(port or cfg.get("port", 8765))),
         PhonemoteHandler,
@@ -2416,6 +2699,7 @@ def create_server(cfg: dict, host: str | None = None, port: int | None = None,
 
 
 def _import_gui():
+    """Import the desktop-window module, returning None when unavailable."""
     try:
         import gui  # noqa: PLC0415 - imported only when the window is used
         return gui
@@ -2430,6 +2714,7 @@ def _start_alerts(server: PhonemoteServer, quiet: bool = False) -> None:
         return
 
     def announce_update() -> None:
+        """Check for an update and print it when one is available."""
         server.updates.check()
         info = server.updates.snapshot()
         if info["available"] and info["latest"]:
@@ -2473,6 +2758,11 @@ def _setup_frozen_stdio() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and run the server (or rotate the token and exit).
+
+    Returns:
+        The process exit code: 0 on success, 1 when the port cannot be bound.
+    """
     _setup_frozen_stdio()
     parser = argparse.ArgumentParser(description="Phonemote: PC remote control")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH)

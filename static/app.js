@@ -1,3 +1,15 @@
+/**
+ * Phonemote — phone web app that remote-controls a Windows PC over the LAN.
+ * Single-page vanilla JavaScript (no framework, no build step) served by the
+ * PC and opened in the phone browser. Main areas: tab navigation
+ * (Power/Remote/Mirror/Apps/Settings), token/auth handling, a relative
+ * touchpad with scroll bar and air mode, the live screen Mirror (WebSocket
+ * stream with an HTTP fallback), a floating text keyboard, Settings persisted
+ * to localStorage, and an update banner.
+ * Key globals: settings (client preferences), el (cached DOM nodes), token
+ * (in-memory auth), tab, status, the mirror state object, and apiRequest()
+ * (all HTTP goes through it).
+ */
 'use strict';
 
 /* Phonemote — mobile web UI.
@@ -280,6 +292,13 @@ function clearStoredToken() {
 
 /* API call with the X-Token header. Always returns an object:
    { offline: true } if there was no connection, or { offline: false, status, data }. */
+/**
+ * Performs a fetch to the PC with the X-Token header and JSON body handling.
+ * @param {string} path - API path, e.g. "/api/status".
+ * @param {object} [options] - { method, headers, body }; body is JSON-serialised.
+ * @returns {Promise<object>} { offline, status, data }; offline is true when
+ *   the request could not be sent at all.
+ */
 async function apiRequest(path, options) {
   const settings = options || {};
   const headers = Object.assign({}, settings.headers || {});
@@ -332,6 +351,11 @@ function responseText(response) {
 
 /* ---------- Startup ---------- */
 
+/**
+ * Bootstraps the app: caches every DOM node, wires the tab bar and the token,
+ * status, QR, keyboard and update pieces, then shows the access screen or the
+ * app depending on a stored or URL token.
+ */
 function init() {
   el.tokenScreen = $('#token-screen');
   el.app = $('#app');
@@ -575,6 +599,10 @@ function sessionExpired() {
   showTokenScreen('Invalid token. Enter the new one shown on the PC.');
 }
 
+/**
+ * Switches from the access screen to the main app and starts the status timer
+ * plus the first status poll.
+ */
 function enterApp() {
   el.tokenScreen.hidden = true;
   el.app.hidden = false;
@@ -586,6 +614,11 @@ function enterApp() {
   loadQrCard();
 }
 
+/**
+ * Validates the token typed on the access screen against /api/status and, on
+ * success, stores it and enters the app.
+ * @param {Event} event - the form submit event (prevented).
+ */
 async function submitToken(event) {
   event.preventDefault();
   const value = el.tokenInput.value.trim();
@@ -647,6 +680,10 @@ function stopTimers() {
   countdownTimer = 0;
 }
 
+/**
+ * Polls /api/status and applies the result. Overlapping calls are skipped
+ * (statusInFlight); a 401 drops back to the access screen.
+ */
 async function refreshStatus() {
   if (!token || statusInFlight) {
     return;
@@ -684,6 +721,11 @@ function markConnection(isConnected) {
   el.connectionText.textContent = isConnected ? 'Online' : 'Offline';
 }
 
+/**
+ * Renders a fresh /api/status payload into the header, power data, pending
+ * shutdown countdown, action buttons, mirror monitor chips, cursor map and QR.
+ * @param {object} data - the parsed status payload.
+ */
 function applyStatus(data) {
   status = data;
 
@@ -838,6 +880,11 @@ function updateActionButtons(data) {
 
 /* ---------- Apps ---------- */
 
+/**
+ * Rebuilds the Apps list from a status payload, skipping the repaint when the
+ * list signature has not changed (so focus is not lost).
+ * @param {object} data - the parsed status payload.
+ */
 function renderApps(data) {
   const apps = Array.isArray(data.apps) ? data.apps : [];
   const available = Array.isArray(data.actions)
@@ -977,6 +1024,12 @@ function cancelConfirmation(button) {
 }
 
 /* Sends POST /api/action and shows the result. Returns true if the server said ok. */
+/**
+ * Sends one action to /api/action and refreshes the status afterwards.
+ * @param {string} action - action name, e.g. "shutdown", "click", "media".
+ * @param {object} [params] - extra payload merged into the request.
+ * @returns {Promise<boolean>} true when the server acknowledged the action.
+ */
 async function runAction(action, params) {
   if (!token) {
     return false;
@@ -1031,6 +1084,10 @@ const TRACKPAD_HINT_BASE = 'Drag to move · tap to click · two fingers to scrol
 
 let airPermissionPending = false;
 
+/**
+ * Wires the laptop-style touchpad: pointer capture, single-finger cursor
+ * movement, two-finger scrolling, precision toggle, and a blur safety stop.
+ */
 function initTrackpad() {
   updateTrackpadHint();
   el.trackpad.addEventListener('pointerdown', onTrackpadDown);
@@ -1107,6 +1164,10 @@ const scrollBar = {
   sendTimer: null
 };
 
+/**
+ * Wires the draggable scroll bar (server-side scroll loop on drag, one notch
+ * on tap) plus the safety stops that release it on blur/hide.
+ */
 function initScrollBar() {
   scrollBar.element = $('#scroll-bar');
   scrollBar.thumb = $('#scroll-thumb');
@@ -1339,6 +1400,11 @@ function vibrate(milliseconds) {
   }
 }
 
+/**
+ * Starts a touchpad gesture: the first finger becomes a cursor move (or a drag
+ * after a long press), the second finger switches to two-finger scroll.
+ * @param {PointerEvent} event - the pointerdown event.
+ */
 function onTrackpadDown(event) {
   if (trackpadIgnored()) {
     return;
@@ -1832,6 +1898,10 @@ function clampPercent(value) {
 
 /* ---------- Interactive cursor map: place the pointer anywhere ---------- */
 
+/**
+ * Wires the interactive cursor map, which places the pointer anywhere on the
+ * virtual desktop by tapping or dragging.
+ */
 function initCursorMap() {
   if (!el.cursorMap) {
     return;
@@ -2045,6 +2115,11 @@ function warnPointer(text, type) {
 
 /* ---------- Air mode (gyroscope) ---------- */
 
+/**
+ * Sets up air mode (gyroscope pointer): hides it when the browser has no
+ * orientation API, restores the saved sensitivity, and wires the toggle,
+ * calibrate and sensitivity controls.
+ */
 function initAirMode() {
   if (typeof window.DeviceOrientationEvent === 'undefined') {
     el.airMode.hidden = true;
@@ -2219,6 +2294,11 @@ function onOrientation(event) {
 
 /* ---------- Mirror: live PC screen ---------- */
 
+/**
+ * Wires the Mirror tab: monitor selection, fullscreen, gesture handling, the
+ * keyboard sheet and the overlay controls. The stream itself is started
+ * separately by setTab()/startStream().
+ */
 function initMirror() {
   // Monitor remembered between visits.
   const stored = Number(readPreference(MIRROR_MONITOR_KEY));
@@ -2381,6 +2461,10 @@ function streamQuery() {
     '&quality=' + mirror.quality + '&fps=' + mirror.fps;
 }
 
+/**
+ * Starts the live screen stream when the Mirror tab is visible, choosing the
+ * WebSocket transport first and the HTTP loop as fallback.
+ */
 function startStream() {
   if (!token || mirror.active || tab !== 'mirror' || document.visibilityState !== 'visible') {
     return;
@@ -2444,6 +2528,11 @@ function restartStream() {
    changes; the server answers ping frames on its own (the browser API hides
    them). A failed connection is retried with backoff and, after two failed
    attempts, the client falls back to the old /api/stream loop. */
+/**
+ * Opens the /api/mirror/ws WebSocket. Frames arrive as binary JPEG Blobs only
+ * when the screen changes; a failed connection retries with backoff and, after
+ * two attempts, falls back to the HTTP loop.
+ */
 function startSocket() {
   stopSocket();
   if (!mirror.active || !token) {
@@ -2609,6 +2698,11 @@ function releaseMirrorUrl() {
   }
 }
 
+/**
+ * One HTTP-stream round trip: requests a single frame with the current
+ * quality/width/fps, honours the ETag 304 "unchanged" answer, and paints the
+ * frame before scheduling the next request (no overlap, no piled-up delay).
+ */
 async function requestFrame() {
   if (!mirror.active || !token) {
     return;
@@ -2712,6 +2806,13 @@ async function requestFrame() {
 /* Paints one frame. Fast path: the JPEG is decoded off the main thread with
    createImageBitmap and drawn on one canvas (no DOM swap, no img load event).
    Fallback: the old single-image path when createImageBitmap is missing. */
+/**
+ * Paints one JPEG frame. Fast path: createImageBitmap decodes off the main
+ * thread and draws onto one canvas; fallback: the single <img> when
+ * createImageBitmap is unavailable.
+ * @param {Blob} blob - the JPEG frame.
+ * @returns {Promise<boolean>} resolves false when a corrupt frame was skipped.
+ */
 function paintFrame(blob) {
   if (!mirror.canvasMode) {
     return paintImageFrame(blob);
@@ -2822,6 +2923,12 @@ function recordInterval(interval) {
    - at 27 fps or more: quality +5 (ceiling 80), then width ×1.25 up to the
      setting, then fps back to 30.
    Only one change per 3 s, and the stream reopens only if the query changed. */
+/**
+ * Adjusts mirror quality/width/fps to the painted frame rate: steps down below
+ * ADAPT_FPS_LOW and back up at ADAPT_FPS_HIGH, at most once per cooldown, and
+ * reopens the stream only when the query actually changed.
+ * @param {number} now - performance.now() timestamp.
+ */
 function evaluateAdaptiveStream(now) {
   if (now - mirror.lastAdaptAt < ADAPT_COOLDOWN_MS) {
     return;
@@ -3158,6 +3265,11 @@ function absAction(action, nx, ny, button) {
 
 /* ----- Mirror gestures ----- */
 
+/**
+ * Starts a mirror gesture: one finger is a pending click (or drag after a long
+ * press), two fingers become a pinch-to-zoom. Overlay controls are excluded.
+ * @param {PointerEvent} event - the pointerdown event.
+ */
 function onMirrorDown(event) {
   if (!token || mirror.keyboardOpen) {
     return;
@@ -3394,6 +3506,10 @@ function toggleKeyboard() {
 
 /* Manual ⌨ button: ask the PC which field has focus so the sheet opens with
    the text that is already there (nothing is sent back to the PC). */
+/**
+ * Asks the PC which field has focus (/api/focus) and opens the keyboard sheet
+ * prefilled with that field's current text (nothing is sent back).
+ */
 async function openKeyboardFromFocus() {
   if (!token || mirror.keyboardOpen) {
     return;
@@ -3411,6 +3527,12 @@ async function openKeyboardFromFocus() {
 /* Opens the sheet prefilled with the PC field text (password fields stay
    empty) and the caret where the PC had it. mirror.previousText holds the
    baseline so the diff below never sends what was already there. */
+/**
+ * Opens the keyboard sheet prefilled with the PC field text (password fields
+ * stay empty) and caret position, and pauses mirror taps / touchpad / scroll
+ * so typing cannot cause ghost clicks.
+ * @param {object|null} keyboard - the /api/focus keyboard payload, or null.
+ */
 function openKeyboardSheet(keyboard) {
   if (!token) {
     return;
@@ -3799,6 +3921,11 @@ async function sendKeyboardAction(action, params, onFailure) {
    the defaults, so a corrupt entry can never break the UI. Entries from the old
    joystick schema (v1) are migrated: their joystickSpeed/joystickDeadZone keys
    are ignored and the touchpad values start from the new defaults. */
+/**
+ * Loads and sanitises client settings from localStorage, falling back to
+ * SETTINGS_DEFAULTS and migrating older schema versions.
+ * @returns {object} the resolved settings object.
+ */
 function loadSettings() {
   const result = Object.assign({}, SETTINGS_DEFAULTS);
   try {
@@ -3828,6 +3955,10 @@ function loadSettings() {
   return result;
 }
 
+/**
+ * Persists the current settings object to localStorage (silently ignored when
+ * storage is unavailable).
+ */
 function saveSettings() {
   try {
     window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -3991,6 +4122,12 @@ function rememberDismissedUpdate(version) {
 }
 
 /* Slim banner under the header. Hidden if this exact version was dismissed. */
+/**
+ * Shows the shared update banner for a release, unless that release was
+ * already dismissed.
+ * @param {string} version - the new version string.
+ * @param {string} url - the download URL.
+ */
 function showUpdateBanner(version, url) {
   const label = cleanVersion(version);
   if (!label || !url || isUpdateDismissed(label)) {
@@ -4017,6 +4154,11 @@ function dismissUpdateBanner() {
 
 /* /api/status only says "update_available"; fetch the (cached) details once
    so the banner can show which version it is. Never more than once a minute. */
+/**
+ * Reconciles the banner with /api/status: shows it when the PC reports an
+ * update and hides a stale banner once the PC is already on (or past) it.
+ * @param {object} data - the parsed status payload.
+ */
 function syncUpdateBannerFromStatus(data) {
   if (data.update_available === true) {
     if (updateInfo && updateInfo.available) {
@@ -4099,6 +4241,11 @@ function renderUpdateResult(data) {
 }
 
 /* GET /api/update. quiet: no "Checking…" spinner (status poll / first open). */
+/**
+ * GETs /api/update and fills the Settings updates card plus the banner.
+ * @param {boolean} [force] - add ?force=1 to bypass the server cache.
+ * @param {boolean} [quiet] - skip the "Checking…" spinner (status poll).
+ */
 async function refreshUpdates(force, quiet) {
   if (!token) {
     return;
@@ -4170,6 +4317,10 @@ function initAutoWidthWatcher() {
   });
 }
 
+/**
+ * Wires the Settings tab: paints stored values into the controls, persists the
+ * sanitised defaults, and binds every control to its setting + saveSettings().
+ */
 function initSettings() {
   applySettingsToControls();
   // Persist the sanitized values on first load so the defaults are explicit.
@@ -4256,6 +4407,10 @@ function initSettings() {
   renderSettingsLink();
 }
 
+/**
+ * Restores every setting to its default, re-applies the controls and reopens
+ * the mirror stream when the width/quality changed.
+ */
 function resetSettings() {
   Object.assign(settings, SETTINGS_DEFAULTS);
   saveSettings();
@@ -4299,6 +4454,12 @@ async function updateWakeLock() {
 
 /* ---------- Tabs ---------- */
 
+/**
+ * Switches the visible tab: updates ARIA/active state, relocates the shared
+ * keyboard button, starts/stops the mirror stream, and refreshes the Updates
+ * card the first time Settings opens.
+ * @param {string} name - tab id: "power" | "screen" | "mirror" | "apps" | "settings".
+ */
 function setTab(name) {
   if (!name) {
     return;

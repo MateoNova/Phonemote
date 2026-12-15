@@ -70,6 +70,15 @@ class QRError(ValueError):
 # ---------------------------------------------------------------------------
 
 def _gf_tables() -> tuple[list[int], list[int]]:
+    """Build the GF(256) exponent and logarithm lookup tables.
+
+    Uses the AES primitive polynomial ``0x11D``. ``exp[i]`` holds ``x**i``
+    and ``log[exp[i]] == i``; the exponent table is doubled to 512 entries
+    so multiplication can index past 255.
+
+    Returns:
+        A ``(exp, log)`` pair of lookup tables.
+    """
     exp = [0] * 512
     log = [0] * 256
     value = 1
@@ -88,11 +97,33 @@ _GF_EXP, _GF_LOG = _gf_tables()
 
 
 def _gf_mul(a: int, b: int) -> int:
+    """Multiply two GF(256) elements via the log/exp tables.
+
+    Zero is handled specially because it has no logarithm.
+
+    Args:
+        a: First factor (0-255).
+        b: Second factor (0-255).
+
+    Returns:
+        The product ``a * b`` in GF(256).
+    """
     return 0 if a == 0 or b == 0 else _GF_EXP[_GF_LOG[a] + _GF_LOG[b]]
 
 
 def _generator(degree: int) -> list[int]:
-    """Reed-Solomon generator polynomial: product of (x - a^i)."""
+    """Return the Reed-Solomon generator polynomial of the given degree.
+
+    The polynomial is the product of ``(x - a**i)`` for ``i`` in
+    ``0..degree-1``, stored as GF(256) coefficients with the constant
+    term first.
+
+    Args:
+        degree: Number of error-correction codewords (polynomial degree).
+
+    Returns:
+        ``degree + 1`` coefficients, constant term first.
+    """
     poly = [1]
     for i in range(degree):
         new = [0] * (len(poly) + 1)
@@ -105,7 +136,19 @@ def _generator(degree: int) -> list[int]:
 
 
 def _ec_codewords(data: list[int], number: int) -> list[int]:
-    """Remainder of the polynomial division: error-correction codewords."""
+    """Compute the Reed-Solomon error-correction codewords for ``data``.
+
+    Treats ``data`` as polynomial coefficients and returns the remainder
+    of dividing it (shifted up by ``number`` terms) by the generator
+    polynomial.
+
+    Args:
+        data: The data codewords.
+        number: Number of error-correction codewords to produce.
+
+    Returns:
+        ``number`` error-correction codewords.
+    """
     generator = _generator(number)
     remainder = [0] * number
     for byte in data:
@@ -122,11 +165,36 @@ def _ec_codewords(data: list[int], number: int) -> list[int]:
 # ---------------------------------------------------------------------------
 
 def _data_codewords(version: int, level: str) -> int:
+    """Total data-codeword capacity for a version and level.
+
+    Sums ``blocks * data`` over every block group in ``BLOCKS``.
+
+    Args:
+        version: QR version (1-10).
+        level: Error-correction level (one of ``"LMQH"``).
+
+    Returns:
+        The number of data codewords available in that version/level.
+    """
     return sum(number * data for number, data in BLOCKS[version][level][1])
 
 
 def byte_capacity(level: str = "M", version: int | None = None) -> int:
-    """Maximum bytes that fit (in the given version or in the one we pick)."""
+    """Maximum data bytes that fit at the given level (and version).
+
+    Accounts for the 4 mode bits and the 8/16-bit length counter;
+    ``version=None`` means the largest supported version.
+
+    Args:
+        level: Error-correction level (``"L"``/``"M"``/``"Q"``/``"H"``).
+        version: QR version (1-10), or ``None`` for the maximum.
+
+    Returns:
+        The byte capacity.
+
+    Raises:
+        QRError: If ``level`` is not a valid level.
+    """
     if level not in LEVEL_BITS:
         raise QRError(f"invalid level: {level}")
     if version is not None:
@@ -137,6 +205,18 @@ def byte_capacity(level: str = "M", version: int | None = None) -> int:
 
 
 def _choose_version(length: int, level: str) -> int:
+    """Pick the smallest version that holds ``length`` bytes.
+
+    Args:
+        length: Number of bytes to encode.
+        level: Error-correction level.
+
+    Returns:
+        The smallest QR version (1-10) with enough capacity.
+
+    Raises:
+        QRError: If the data does not fit in any supported version.
+    """
     for version in range(1, MAX_VERSION + 1):
         if length <= byte_capacity(level, version):
             return version
@@ -146,7 +226,22 @@ def _choose_version(length: int, level: str) -> int:
 
 
 def _codeword_stream(version: int, data: bytes, level: str) -> list[int]:
-    """Byte-mode header + data + terminator + padding."""
+    """Encode the data into the byte-mode codeword stream.
+
+    Builds the mode indicator (``0100``), the length counter, the data
+    bits, the terminator and the 0xEC/0x11 pad codewords up to capacity.
+
+    Args:
+        version: QR version.
+        data: The raw bytes to encode.
+        level: Error-correction level.
+
+    Returns:
+        Exactly ``capacity`` codewords for the version/level.
+
+    Raises:
+        QRError: If the data exceeds the version's capacity.
+    """
     capacity = _data_codewords(version, level)
     limit = capacity * 8
     bits: list[int] = [0, 1, 0, 0]  # byte mode (0100)
@@ -173,7 +268,22 @@ def _codeword_stream(version: int, data: bytes, level: str) -> list[int]:
 
 
 def _final_codewords(version: int, level: str, data: list[int]) -> list[int]:
-    """Split into blocks, compute the correction and interleave."""
+    """Split into blocks, add correction, and interleave.
+
+    Data is split per the block table, each block gets its Reed-Solomon
+    codewords, and everything is interleaved data-then-correction.
+
+    Args:
+        version: QR version.
+        level: Error-correction level.
+        data: The data codewords (all blocks concatenated).
+
+    Returns:
+        The full interleaved codeword sequence.
+
+    Raises:
+        QRError: If the block split or total count is inconsistent.
+    """
     ec_len, groups = BLOCKS[version][level]
     blocks: list[tuple[list[int], list[int]]] = []
     position = 0
@@ -203,6 +313,18 @@ def _final_codewords(version: int, level: str, data: list[int]) -> list[int]:
 # ---------------------------------------------------------------------------
 
 def _bits(codewords: list[int], version: int) -> list[int]:
+    """Flatten codewords into an MSB-first bit stream.
+
+    Appends the version's remainder zeros so the stream fills the
+    matrix's data modules.
+
+    Args:
+        codewords: The interleaved codewords.
+        version: QR version (used for the remainder width).
+
+    Returns:
+        A flat list of bits, most significant bit of each codeword first.
+    """
     bits: list[int] = []
     for codeword in codewords:
         for i in range(7, -1, -1):
@@ -212,6 +334,18 @@ def _bits(codewords: list[int], version: int) -> list[int]:
 
 
 def _finder_pattern(matrix: list[list[bool]], func: list[list[bool]], row: int, column: int) -> None:
+    """Draw a 7x7 finder pattern plus its separator at ``(row, column)``.
+
+    Marks the finder and the surrounding one-module separator as
+    function modules and fills the dark rings of the 7x7 finder; cells
+    outside the matrix are skipped.
+
+    Args:
+        matrix: The module matrix being built.
+        func: The function-module reservation matrix.
+        row: Top row of the 7x7 finder.
+        column: Left column of the 7x7 finder.
+    """
     for r in range(-1, 8):
         for c in range(-1, 8):
             rr, cc = row + r, column + c
@@ -226,6 +360,17 @@ def _finder_pattern(matrix: list[list[bool]], func: list[list[bool]], row: int, 
 
 
 def _alignment_patterns(matrix: list[list[bool]], func: list[list[bool]], version: int) -> None:
+    """Draw every alignment pattern for the version.
+
+    Skips the three positions that would overlap the finder patterns
+    and fills each 5x5 alignment pattern (dark ring, light middle, dark
+    center).
+
+    Args:
+        matrix: The module matrix being built.
+        func: The function-module reservation matrix.
+        version: QR version (selects the alignment centers).
+    """
     centers = ALIGNMENT[version]
     n = len(matrix)
     for row in centers:
@@ -241,6 +386,18 @@ def _alignment_patterns(matrix: list[list[bool]], func: list[list[bool]], versio
 
 
 def _format_info(level: str, mask: int) -> list[int]:
+    """Compute the 15 format-information bits for a level and mask.
+
+    BCH-encodes the 5-bit ``(level, mask)`` value (generator ``0x537``)
+    and XORs with the fixed mask ``0x5412``.
+
+    Args:
+        level: Error-correction level.
+        mask: Mask pattern index (0-7).
+
+    Returns:
+        15 bits, most significant first.
+    """
     data = (LEVEL_BITS[level] << 3) | mask
     remainder = data << 10
     for i in range(4, -1, -1):
@@ -250,6 +407,16 @@ def _format_info(level: str, mask: int) -> list[int]:
 
 
 def _draw_format(matrix: list[list[bool]], level: str, mask: int) -> None:
+    """Write both copies of the format information into the matrix.
+
+    Places the 15 bits around the top-left finder and split between the
+    bottom-left and top-right corners, plus the fixed dark module.
+
+    Args:
+        matrix: The module matrix (already masked).
+        level: Error-correction level.
+        mask: Mask pattern index (0-7).
+    """
     bits = _format_info(level, mask)
     inverted = bits[::-1]  # bits[0] = least significant format bit (as in the spec)
     n = len(matrix)
@@ -270,6 +437,16 @@ def _draw_format(matrix: list[list[bool]], level: str, mask: int) -> None:
 
 
 def _draw_version(matrix: list[list[bool]], version: int) -> None:
+    """Write the version information for versions 7 and above.
+
+    BCH-encodes the 6-bit version (generator ``0x1F25``) into 18 bits
+    and places them in the two blocks beside the top-right and
+    bottom-left finders.
+
+    Args:
+        matrix: The module matrix.
+        version: QR version (no-op below version 7).
+    """
     if version < 7:
         return
     remainder = version << 12
@@ -287,6 +464,17 @@ def _draw_version(matrix: list[list[bool]], version: int) -> None:
 
 
 def _place_data(matrix: list[list[bool]], func: list[list[bool]], bits: list[int]) -> None:
+    """Zigzag the data bits into the non-function modules.
+
+    Walks two-module columns right-to-left, alternating upward and
+    downward, skipping the vertical timing column and any function
+    module.
+
+    Args:
+        matrix: The module matrix being built.
+        func: The function-module reservation matrix.
+        bits: The flattened data bit stream.
+    """
     n = len(matrix)
     index = 0
     column = n - 1
@@ -306,6 +494,15 @@ def _place_data(matrix: list[list[bool]], func: list[list[bool]], bits: list[int
 
 
 def _apply_mask(matrix: list[list[bool]], func: list[list[bool]], mask: int) -> None:
+    """XOR the given mask pattern over the data modules.
+
+    Function modules (and the format/version areas) are left untouched.
+
+    Args:
+        matrix: The module matrix being built.
+        func: The function-module reservation matrix.
+        mask: Mask pattern index (0-7).
+    """
     rule = MASKS[mask]
     for row in range(len(matrix)):
         for column in range(len(matrix)):
@@ -314,6 +511,20 @@ def _apply_mask(matrix: list[list[bool]], func: list[list[bool]], mask: int) -> 
 
 
 def _penalty(matrix: list[list[bool]]) -> int:
+    """Score a masked matrix with the four QR mask-penalty rules.
+
+    Rule 1: runs of 5+ same-color modules (``3 + run - 5`` each).
+    Rule 2: 2x2 same-color blocks (3 each).
+    Rule 3: 1:1:3:1:1 finder-like patterns with a 4-module light border
+    (40 each).
+    Rule 4: dark-module proportion deviation from 50% (10 per 5%).
+
+    Args:
+        matrix: The fully drawn and masked module matrix.
+
+    Returns:
+        The total penalty score.
+    """
     n = len(matrix)
     total = 0
 
@@ -363,7 +574,21 @@ def _penalty(matrix: list[list[bool]]) -> int:
 
 
 def _build(version: int, text: bytes, level: str) -> tuple[list[list[bool]], list[list[bool]]]:
-    """Matrix with function patterns and data placed, no mask and no format yet."""
+    """Build the unmasked matrix with all function patterns and data.
+
+    Draws finders, timing and alignment patterns, reserves the format
+    and version positions, and places the data bits. No mask or format
+    bits are applied yet.
+
+    Args:
+        version: QR version.
+        text: The bytes to encode.
+        level: Error-correction level.
+
+    Returns:
+        A ``(matrix, func)`` pair: the module matrix and the function-
+        module reservation matrix.
+    """
     qr_data = _final_codewords(version, level, _codeword_stream(version, text, level))
     bits = _bits(qr_data, version)
     n = 4 * version + 17
@@ -406,7 +631,19 @@ def _build(version: int, text: bytes, level: str) -> tuple[list[list[bool]], lis
 
 
 def _candidates(version: int, text: bytes, level: str) -> list[tuple[int, int, list[list[bool]]]]:
-    """The 8 possible masks as (mask, penalty, matrix)."""
+    """Build the 8 masked candidates for a version/level.
+
+    Each candidate is masked, gets its format and version information
+    drawn, and is scored by ``_penalty``.
+
+    Args:
+        version: QR version.
+        text: The bytes to encode.
+        level: Error-correction level.
+
+    Returns:
+        A list of ``(mask, penalty, matrix)`` tuples, one per mask.
+    """
     qr_matrix, func = _build(version, text, level)
     candidates = []
     for mask in range(8):
@@ -419,7 +656,21 @@ def _candidates(version: int, text: bytes, level: str) -> list[tuple[int, int, l
 
 
 def matrix(data: bytes | str, level: str = "M") -> list[list[bool]]:
-    """Return the module matrix (True = dark) of the QR code."""
+    """Return the module matrix of the QR code (``True`` = dark).
+
+    Encodes ``data``, picks the version, and selects the mask with the
+    lowest penalty score.
+
+    Args:
+        data: The payload as ``str`` (UTF-8 encoded) or ``bytes``.
+        level: Error-correction level (default ``"M"``).
+
+    Returns:
+        A square ``bool`` matrix where ``True`` marks dark modules.
+
+    Raises:
+        QRError: If ``level`` is invalid or the data is too long.
+    """
     if level not in LEVEL_BITS:
         raise QRError(f"invalid level: {level}")
     text = data.encode("utf-8") if isinstance(data, str) else bytes(data)
@@ -433,7 +684,21 @@ def matrix(data: bytes | str, level: str = "M") -> list[list[bool]]:
 # ---------------------------------------------------------------------------
 
 def svg(data: bytes | str, level: str = "M", scale: int = 8, border: int = 4) -> str:
-    """SVG with a white background and black modules, ready to embed."""
+    """Return an SVG string of the QR code, ready to embed.
+
+    Dark modules are merged into horizontal runs and emitted as a
+    single path over a white background, inside the requested quiet
+    zone.
+
+    Args:
+        data: The payload as ``str`` (UTF-8 encoded) or ``bytes``.
+        level: Error-correction level (default ``"M"``).
+        scale: Pixel size of one module (default 8).
+        border: Quiet-zone width in modules (default 4).
+
+    Returns:
+        The complete SVG document as a string.
+    """
     m = matrix(data, level)
     n = len(m)
     side = (n + 2 * border) * scale
@@ -461,7 +726,19 @@ def svg(data: bytes | str, level: str = "M", scale: int = 8, border: int = 4) ->
 
 
 def ascii(data: bytes | str, level: str = "M", border: int = 2) -> str:
-    """QR as text for the console (two modules per character of height)."""
+    """Render the QR code as ASCII art for the console.
+
+    Each module is two spaces (light) or ``"██"`` (dark), so cells stay
+    roughly square in a terminal.
+
+    Args:
+        data: The payload as ``str`` (UTF-8 encoded) or ``bytes``.
+        level: Error-correction level (default ``"M"``).
+        border: Quiet-zone width in modules (default 2).
+
+    Returns:
+        The multi-line ASCII art string.
+    """
     m = matrix(data, level)
     n = len(m)
     lines: list[str] = []

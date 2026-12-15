@@ -93,6 +93,12 @@ class FocusHelper:
     """Long-lived ``powershell -STA`` process that answers UIA queries."""
 
     def __init__(self, script: Path, timeout: float = 4.0) -> None:
+        """Store the helper settings; the process starts on the first query.
+
+        Args:
+            script: Path to the ``focus_helper.ps1`` PowerShell script.
+            timeout: Seconds to wait for a reply to each request.
+        """
         self.script = Path(script)
         self.timeout = timeout
         self._proc: subprocess.Popen | None = None
@@ -103,9 +109,14 @@ class FocusHelper:
     # -- lifecycle ---------------------------------------------------------
     @property
     def available(self) -> bool:
+        """Whether the helper script and PowerShell are present on this PC."""
         return self.script.is_file() and powershell_path() is not None
 
     def _start(self) -> bool:
+        """Launch the helper and wait for its ``ready`` handshake.
+
+        Returns ``True`` when the helper is running and reported ready.
+        """
         if self._proc is not None and self._proc.poll() is None:
             return True
         shell = powershell_path()
@@ -139,6 +150,7 @@ class FocusHelper:
         return self._alive
 
     def _pump(self) -> None:
+        """Move the helper's stdout lines into the reply queue."""
         proc = self._proc
         if proc is None or proc.stdout is None:
             return
@@ -147,6 +159,7 @@ class FocusHelper:
         self._queue.put("")  # EOF marker
 
     def stop(self) -> None:
+        """Ask the helper to quit, then kill it if it lingers."""
         proc, self._proc = self._proc, None
         self._alive = False
         if proc is None:

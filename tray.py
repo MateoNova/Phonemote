@@ -72,6 +72,7 @@ kernel32 = ctypes.windll.kernel32
 
 
 class NOTIFYICONDATAW(ctypes.Structure):
+    """ctypes layout for the Win32 ``NOTIFYICONDATAW`` structure."""
     _fields_ = [
         ("cbSize", wintypes.DWORD),
         ("hWnd", wintypes.HWND),
@@ -90,6 +91,7 @@ class NOTIFYICONDATAW(ctypes.Structure):
 
 
 class WNDCLASSW(ctypes.Structure):
+    """ctypes layout for the Win32 ``WNDCLASSW`` structure."""
     _fields_ = [
         ("style", wintypes.UINT),
         ("lpfnWndProc", WNDPROC),
@@ -174,6 +176,16 @@ class TrayIcon:
         on_browser=None,
         on_quit=None,
     ) -> None:
+        """Store the icon's settings; the icon itself appears on ``start``.
+
+        Args:
+            tooltip: Text shown when hovering the icon (truncated to 127 chars).
+            icon_path: Path to a ``.ico`` or PNG file; ``None`` uses the
+                default application icon.
+            on_open: Called on a left click or the "Open Phonemote" menu item.
+            on_browser: Called for the "Open in browser" menu item.
+            on_quit: Called for the "Quit" menu item.
+        """
         self.tooltip = tooltip[:127]
         self.icon_path = icon_path
         self.on_open = on_open
@@ -190,6 +202,11 @@ class TrayIcon:
 
     # -- public API --------------------------------------------------------
     def start(self, timeout: float = 3.0) -> bool:
+        """Create the icon on a background thread and wait for it to be ready.
+
+        Returns ``True`` when the icon is in the notification area, ``False``
+        on non-Windows platforms or when the icon could not be added.
+        """
         if sys.platform != "win32":
             return False
         with self._lock:
@@ -203,6 +220,7 @@ class TrayIcon:
         return self._ok
 
     def stop(self) -> None:
+        """Remove the icon and end the message loop."""
         self._stop.set()
         hwnd = self._hwnd
         if hwnd:
@@ -215,6 +233,7 @@ class TrayIcon:
             thread.join(timeout=2.0)
 
     def set_tooltip(self, text: str) -> None:
+        """Change the icon's hover text (truncated to 127 characters)."""
         self.tooltip = text[:127]
         hwnd = self._hwnd
         if not hwnd or not self._ok:
@@ -227,6 +246,7 @@ class TrayIcon:
 
     # -- internals ---------------------------------------------------------
     def _notify_data(self) -> NOTIFYICONDATAW:
+        """Build a ``NOTIFYICONDATAW`` for the current icon state."""
         data = NOTIFYICONDATAW()
         data.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
         data.hWnd = self._hwnd
@@ -238,6 +258,7 @@ class TrayIcon:
         return data
 
     def _load_icon(self):
+        """Load the icon handle, falling back to the application icon."""
         if self.icon_path:
             hicon = user32.LoadImageW(
                 None, self.icon_path, IMAGE_ICON, 0, 0,
@@ -250,6 +271,7 @@ class TrayIcon:
         return hicon
 
     def _run(self) -> None:
+        """Thread body: add the icon, then pump messages until stopped."""
         try:
             self._create_window()
             self._hicon = self._load_icon()
@@ -273,6 +295,7 @@ class TrayIcon:
             self._remove()
 
     def _create_window(self) -> None:
+        """Register a hidden window class and create its message-only window."""
         hinstance = kernel32.GetModuleHandleW(None)
         self._wndproc = WNDPROC(self._on_message)
         wc = WNDCLASSW()
@@ -292,6 +315,7 @@ class TrayIcon:
         self._hwnd = hwnd
 
     def _on_message(self, hwnd, message, wparam, lparam):
+        """Window procedure: route tray clicks and menu commands to callbacks."""
         try:
             if message == WM_TRAY_CALLBACK:
                 event = lparam & 0xFFFF
@@ -321,11 +345,13 @@ class TrayIcon:
         return user32.DefWindowProcW(hwnd, message, wparam, lparam)
 
     def _call(self, callback) -> None:
+        """Run a callback on a fresh thread so it never blocks the message loop."""
         if callback is None:
             return
         threading.Thread(target=callback, daemon=True).start()
 
     def _show_menu(self) -> None:
+        """Show the right-click context menu and dispatch the chosen item."""
         menu = user32.CreatePopupMenu()
         if not menu:
             return
@@ -353,6 +379,7 @@ class TrayIcon:
             user32.DestroyMenu(menu)
 
     def _remove(self) -> None:
+        """Delete the icon from the notification area and mark it stopped."""
         try:
             if self._hwnd:
                 shell32.Shell_NotifyIconW(

@@ -1,3 +1,36 @@
+<#
+.SYNOPSIS
+    Long-lived Windows UI Automation helper that reads the focused text
+    field and writes text back to it, for Phonemote.
+
+.DESCRIPTION
+    Phonemote starts this helper once and talks to it over stdin/stdout with
+    one JSON request per line. It reads the focused control's text, caret
+    position and placeholder via System.Windows.Automation (TextPattern and
+    ValuePattern) and writes text back through ValuePattern.SetValue, moving
+    the caret afterwards with SendKeys.
+
+    Commands (one JSON object per line):
+      {"cmd":"focused"}                          -> report the focused field
+      {"cmd":"set_edit","text":str,"caret":int}  -> write text and move caret
+      {"cmd":"ping"}                             -> {"ok":true}
+      {"cmd":"quit"}                             -> exit
+
+.PARAMETER Command
+    The JSON "cmd" field: "focused", "set_edit", "ping" or "quit".
+
+.PARAMETER Text
+    The JSON "text" field for "set_edit": the value written to the field.
+
+.PARAMETER Caret
+    The JSON "caret" field for "set_edit": the caret offset after writing.
+
+.EXAMPLE
+    {"cmd":"focused"}
+
+.EXAMPLE
+    {"cmd":"set_edit","text":"hello","caret":5}
+#>
 # focus_helper.ps1 — long-lived Windows UI Automation reader for Phonemote.
 #
 # Phonemote starts this helper once and talks to it with one JSON line per
@@ -43,6 +76,7 @@ $maxChars = 4000
 $ENDPOINT_START = 0
 $ENDPOINT_END = 1
 
+# Escape non-ASCII characters and write one JSON reply line to stdout.
 function Write-Reply([string]$json) {
     # Keep the pipe pure ASCII: every non-ASCII character becomes \uXXXX so the
     # console code page can never mangle accented or CJK text.
@@ -59,6 +93,7 @@ function Write-Reply([string]$json) {
     [Console]::Out.Flush()
 }
 
+# Read the focused control and return its text, caret and placeholder.
 function Get-FocusReply() {
     $result = @{
         editable      = $false
@@ -142,6 +177,7 @@ function Get-FocusReply() {
     return $result
 }
 
+# Write the whole field value via ValuePattern and move the caret with SendKeys.
 function Invoke-SetEdit($text, $caretValue) {
     if ($null -eq $text -or $text -isnot [string]) {
         return @{ error = 'missing text' }

@@ -1,4 +1,10 @@
 <!DOCTYPE html>
+<!--
+  Phonemote — single-page markup for the phone web app.
+  Structure: inline SVG sprite, the access-code screen, then the main app
+  (header + banners + tab bar + five tab views: Power, Remote, Mirror, Apps,
+  Settings), followed by the floating keyboard sheet and the toast overlay.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -184,6 +190,7 @@
       <button id="qr-hide" class="button ghost" type="button">Hide QR code</button>
     </section>
 
+    <!-- Section: Header -->
     <header class="header">
       <div class="header-inner">
         <div class="header-info">
@@ -225,6 +232,7 @@
 
     <!-- Tabs: on phones they are pinned to the bottom; on desktop they stay above
          the content because they come first in the document. -->
+    <!-- Section: Tab bar -->
     <nav class="tabs" aria-label="Phonemote sections">
       <div class="tabs-inner" role="tablist" aria-label="Sections">
         <button id="tab-power" class="tab active" type="button" role="tab"
@@ -257,6 +265,7 @@
 
     <main class="content">
 
+      <!-- Section: Power -->
       <!-- Power tab -->
       <section id="view-power" class="view" role="tabpanel" aria-labelledby="tab-power">
         <div id="pending-shutdown" class="shutdown-panel" role="status" hidden>
@@ -309,6 +318,7 @@
         </dl>
       </section>
 
+      <!-- Section: Remote -->
       <!-- Remote tab: precision touchpad, cursor map and emoji buttons. -->
       <section id="view-screen" class="view" role="tabpanel" aria-labelledby="tab-screen" hidden>
         <div class="remote-body">
@@ -465,6 +475,7 @@
         </div>
       </section>
 
+      <!-- Section: Mirror -->
       <!-- Mirror tab: live PC screen and absolute touch. -->
       <section id="view-mirror" class="view" role="tabpanel" aria-labelledby="tab-mirror" hidden>
         <div class="mirror-toolbar">
@@ -547,6 +558,7 @@
 
       </section>
 
+      <!-- Section: Apps -->
       <!-- Apps tab -->
       <section id="view-apps" class="view" role="tabpanel" aria-labelledby="tab-apps" hidden>
         <h2 class="section-title">Programs on the PC</h2>
@@ -565,6 +577,7 @@
         </form>
       </section>
 
+      <!-- Section: Settings -->
       <!-- Settings tab: client-side preferences, saved in this browser only. -->
       <section id="view-settings" class="view" role="tabpanel" aria-labelledby="tab-settings" hidden>
 

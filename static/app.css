@@ -1,6 +1,12 @@
 /* Phonemote — stylesheet.
    Dark theme, mobile first, no external fonts or resources.
-   Everything works offline (it only needs the LAN server). */
+   Everything works offline (it only needs the LAN server).
+
+   Sections: base/theme, token screen, header, banners, tabs, power,
+   remote/touchpad, settings, mirror, keyboard, apps, notifications,
+   desktop, QR card, accessibility. */
+
+/* ---- Section: Base / theme ---- */
 
 :root {
   color-scheme: dark;
@@ -108,6 +114,7 @@ button {
   outline-offset: 2px;
 }
 
+/* ---- Section: Token screen ---- */
 /* ---------- Access code screen ---------- */
 
 .token-screen {
@@ -274,6 +281,7 @@ code {
   color: var(--text);
 }
 
+/* ---- Section: Header ---- */
 /* ---------- Header ---------- */
 
 .header {
@@ -348,6 +356,7 @@ code {
   background: var(--danger);
 }
 
+/* ---- Section: Banners ---- */
 /* Safe mode notice. */
 .safe-mode-banner {
   display: flex;
@@ -413,6 +422,7 @@ code {
   color: var(--text-soft);
 }
 
+/* ---- Section: Tabs ---- */
 /* ---------- Content and tabs ---------- */
 
 .content {
@@ -493,6 +503,7 @@ code {
   background: var(--surface);
 }
 
+/* ---- Section: Power ---- */
 /* ---------- Power: actions ---------- */
 
 .action-grid {
@@ -634,6 +645,7 @@ code {
   overflow-wrap: anywhere;
 }
 
+/* ---- Section: Remote / touchpad ---- */
 /* ---------- Remote: precision touchpad, cursor map and emoji buttons ---------- */
 
 .remote-body {
@@ -1068,6 +1080,7 @@ code {
   background: var(--accent);
 }
 
+/* ---- Section: Settings ---- */
 /* ---------- Settings tab ---------- */
 
 .settings-card {
@@ -1241,6 +1254,7 @@ code {
   background: transparent;
 }
 
+/* ---- Section: Mirror ---- */
 /* ---------- Mirror: live PC screen ---------- */
 
 .mirror-toolbar {
@@ -1534,6 +1548,7 @@ body.mirror-fullscreen-open {
   min-height: 52px;
 }
 
+/* ---- Section: Keyboard ---- */
 /* Keyboard: one single shared button.
    On the Remote tab it is a normal pill inside the remote shell (never over
    the buttons); on the Mirror tab setTab() moves it out of the shell and it
@@ -1707,6 +1722,7 @@ body.mirror-fullscreen-open {
   font-weight: 600;
 }
 
+/* ---- Section: Apps ---- */
 /* ---------- Apps ---------- */
 
 .app-list {
@@ -1768,6 +1784,7 @@ body.mirror-fullscreen-open {
   flex: none;
 }
 
+/* ---- Section: Notifications ---- */
 /* ---------- Floating notifications (toast) ---------- */
 
 /* With the keyboard sheet open, notifications move to the top so they never
@@ -1806,6 +1823,7 @@ body.kb-open .toast {
   border-color: var(--warning);
 }
 
+/* ---- Section: Desktop ---- */
 /* ---------- Desktop ---------- */
 
 @media (min-width: 760px) {
@@ -1880,6 +1898,7 @@ body.kb-open .toast {
   }
 }
 
+/* ---- Section: QR card ---- */
 /* ---------- QR card "Connect from your phone" ---------- */
 
 .qr-card {
@@ -2042,6 +2061,7 @@ body.kb-open .toast {
   }
 }
 
+/* ---- Section: Accessibility ---- */
 /* ---------- Accessibility: reduced motion ---------- */
 
 @media (prefers-reduced-motion: reduce) {

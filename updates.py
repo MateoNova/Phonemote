@@ -99,6 +99,7 @@ def fetch_latest_release(repo: str = DEFAULT_REPO,
 # ---------------------------------------------------------------------------
 
 def feed_url(repo: str = DEFAULT_REPO) -> str:
+    """Return the Atom feed URL, honoring ``MANDO_UPDATE_FEED_URL``."""
     return (os.environ.get("MANDO_UPDATE_FEED_URL")
             or f"https://github.com/{repo}/releases.atom")
 
@@ -140,6 +141,7 @@ def fetch_latest_feed(repo: str = DEFAULT_REPO,
 
 
 def _now_iso() -> str:
+    """Return the current UTC time as an ISO-8601 string ending in ``Z``."""
     return (datetime.now(timezone.utc).isoformat(timespec="seconds")
             .replace("+00:00", "Z"))
 
@@ -149,6 +151,17 @@ class UpdateChecker:
 
     def __init__(self, current: str, repo: str = DEFAULT_REPO,
                  enabled: bool = True, fetcher=None, feed_fetcher=None) -> None:
+        """Set up the checker for ``current``; injectable fetchers for tests.
+
+        Args:
+            current: The installed version to compare releases against.
+            repo: GitHub ``owner/name`` whose releases are checked.
+            enabled: When false, :meth:`check` reports no update is available.
+            fetcher: Callable for the REST API check (defaults to
+                :func:`fetch_latest_release`).
+            feed_fetcher: Callable for the feed fallback (defaults to
+                :func:`fetch_latest_feed`).
+        """
         self.current = current
         self.repo = repo
         self.enabled = enabled
@@ -166,14 +179,17 @@ class UpdateChecker:
     # -- read-only view --------------------------------------------------
     @property
     def checked_at(self) -> float | None:
+        """Unix timestamp of the last check, or ``None`` before the first."""
         with self._lock:
             return self._checked_at
 
     def snapshot(self) -> dict:
+        """Return a thread-safe copy of the latest check result."""
         with self._lock:
             return self._snapshot_locked()
 
     def _snapshot_locked(self) -> dict:
+        """Assemble the snapshot dict; the caller must hold the lock."""
         return {
             "enabled": self.enabled,
             "current": self.current,
@@ -227,6 +243,7 @@ class UpdateChecker:
             return self._snapshot_locked()
 
     def _apply(self, release: dict, source: str) -> None:
+        """Store a fetched release and decide whether it beats ``current``."""
         latest = str(release.get("tag") or "").strip()
         if version_tuple(latest) is None:
             raise ValueError("release has no numeric tag")
@@ -253,6 +270,17 @@ class PushWatcher:
     def __init__(self, on_message, on_fallback=None, server: str | None = None,
                  topic: str | None = None, enabled: bool = True,
                  opener=None) -> None:
+        """Store the broker settings; the subscription opens on ``start``.
+
+        Args:
+            on_message: Called with each broker message payload.
+            on_fallback: Called (at most every ``FALLBACK_SECONDS``) when the
+                stream is unavailable.
+            server: ntfy-compatible broker base URL (defaults to ntfy.sh).
+            topic: Broker topic name (defaults to the release topic).
+            enabled: When false, :meth:`start` does nothing.
+            opener: URL opener for tests (defaults to ``urlopen``).
+        """
         self.on_message = on_message
         self.on_fallback = on_fallback
         self.enabled = enabled
@@ -264,9 +292,11 @@ class PushWatcher:
 
     @property
     def url(self) -> str:
+        """The SSE endpoint this watcher subscribes to."""
         return f"{self.server}/{self.topic}/sse"
 
     def start(self) -> "PushWatcher":
+        """Spawn the background listener thread and return ``self``."""
         if self.enabled and self._thread is None:
             self._thread = threading.Thread(
                 target=self._run, name="phonemote-push", daemon=True)
@@ -274,10 +304,12 @@ class PushWatcher:
         return self
 
     def stop(self) -> None:
+        """Signal the listener thread to close its connection and exit."""
         self._stop.set()
 
     # -- internals -------------------------------------------------------
     def _run(self) -> None:
+        """Thread body: listen and reconnect forever with exponential backoff."""
         delay = 2.0
         last_fallback = 0.0
         while not self._stop.is_set():
@@ -302,6 +334,7 @@ class PushWatcher:
             delay = 2.0 if clean else min(delay * 2, 300.0)
 
     def _listen(self) -> None:
+        """Open the SSE stream and dispatch each line until it drops."""
         request = urllib.request.Request(
             self.url,
             headers={"Accept": "text/event-stream",
@@ -318,6 +351,7 @@ class PushWatcher:
                 self._handle_line(line)
 
     def _handle_line(self, raw) -> None:
+        """Parse one SSE line and call ``on_message`` for valid messages."""
         if isinstance(raw, bytes):
             line = raw.decode("utf-8", "replace").strip()
         else:

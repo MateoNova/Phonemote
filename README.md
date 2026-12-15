@@ -934,6 +934,7 @@ phonemote/
   docs/REMOTE-POWER-ON.md
   docs/UPDATING.md
   docs/SIGNING.md
+  docs/DEVELOPMENT.md  architecture and code organization for developers
   assets/              logo and icon sources
   screenshots/         UI screenshots
 ```
@@ -947,6 +948,7 @@ phonemote/
 | [`docs/REMOTE-POWER-ON.md`](docs/REMOTE-POWER-ON.md) | What is and isn't possible for turning the PC on remotely, and the alternatives (smart plug, Wake-on-LAN). |
 | [`docs/UPDATING.md`](docs/UPDATING.md) | How the update check works, how to update each build, and what to do when a download fails. |
 | [`docs/SIGNING.md`](docs/SIGNING.md) | Code-signing options and how to sign builds locally or in CI. |
+| [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) | Developer guide: repository layout, architecture, module-by-module breakdown, and development workflow. |
 
 ## Contributing
 
