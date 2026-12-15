@@ -8,7 +8,7 @@
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white&style=flat-square)](#requirements)
 [![Standard library only](https://img.shields.io/badge/dependencies-none-4CAF50?style=flat-square)](#requirements)
 [![API v1.28](https://img.shields.io/badge/API-v1.28-6A5ACD?style=flat-square)](CONTRACT.md)
-[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue?style=flat-square)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-orange?style=flat-square)](LICENSE)
 
 A small HTTP server (Python 3.12, standard library only) that runs on your PC and serves a web
 interface for your phone: shut down, restart, sleep, control media playback, open apps and URLs, move
@@ -977,23 +977,20 @@ with people who might find it useful, and report bugs or ideas in
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE) © 2026 MateoNova
+[GNU Affero General Public License v3.0](LICENSE) © 2026 MateoNova
 
-Phonemote is **source-available, not open source**: you may use it for free for any **noncommercial**
-purpose — personal use, hobby projects, study, research, and use by charities, educational
-institutions, public research organizations, public safety or health organizations, environmental
-protection organizations and government institutions — and you may study, modify and share it. **You
-may not sell it, bundle it into a paid product, or use it for commercial purposes** without a separate
-written license from me.
+Phonemote is **free and open source** under the **AGPL-3.0**. You may use, study, modify and
+redistribute it for any purpose — including commercial use — as long as you keep it free: if you
+distribute a modified version, or run a modified version as a network service (a website, a SaaS),
+you must make your source code available to users under the same license.
 
 - Full terms: [`LICENSE`](LICENSE).
-- Commercial use (inside a company, in a product, or as a paid service) requires a separate license:
-  contact me.
 - **No warranty, no liability:** the software is provided **"as is"**, without warranty or condition of
   any kind, and — as far as the law allows — the author is not liable for any damage arising from its
   use: data loss, hardware damage, lost work, missed reminders, and so on. Any software that can shut
   down a PC or control its mouse and keyboard carries risk: use it at your own risk and keep backups.
-- **History:** earlier releases were published under the MIT license. The MIT terms keep applying to
-  copies of those releases; this noncommercial license applies to the current and future versions.
+- **History:** earlier releases were published under the MIT license, and some releases used the
+  PolyForm Noncommercial 1.0.0 license. Those terms keep applying to copies of those releases;
+  AGPL-3.0 applies to the current and future versions.
 - Phonemote is a personal project for your own machines. Use it only on hardware you own or are
   allowed to control, and keep the token private.
